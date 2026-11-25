@@ -381,6 +381,46 @@ class TestScreen:
         fields = {field["key"]: field for field in json.loads(data.group(1))}
         assert [chip["text"] for chip in fields["dr"]["chips"]] == ["от 60"]
 
+    def test_known_run_is_visible_and_opens_review(self, admin_client: Client, base: Site) -> None:
+        """«Обновить в базе» показывает свой итог, и шаг «Разбор» становится ссылкой.
+
+        Счётчик у этой кнопки не обнуляется, как у двух других, и по экрану
+        не было видно, что она сработала (просьба 25.11.2026).
+        """
+        upload = _catalog_upload()
+        url = reverse("admin:sites_upload_summary", args=[upload.pk])
+        review_url = reverse("admin:sites_upload_review", args=[upload.pk])
+        step_link = f'<a href="{review_url}">4. Разбор</a>'
+
+        button = 'data-swap="known-btn">{}</button>'
+        page = admin_client.get(url).content.decode()
+        assert button.format("Обновить в базе") in page and step_link not in page
+        assert "Запись меняет только «цена изменилась»" in page
+
+        admin_client.post(
+            reverse("admin:sites_upload_write", args=[upload.pk]),
+            {"action": "known", "parts": ["prices", "card"]},
+        )
+        upload.refresh_from_db()
+        assert upload.status == UploadStatus.DONE, upload.error
+
+        page = admin_client.get(url).content.decode()
+        # «Обновить в базе» ниже остаётся — так названа кнопка в истории записей.
+        assert button.format("Обновить ещё раз") in page
+        assert "✓ Обновлено" in page and "площадок 1" in page
+        assert step_link in page
+
+    def test_review_step_is_not_a_link_on_the_review_screen(
+        self, admin_client: Client, base: Site
+    ) -> None:
+        """На самом разборе шаг — текущий, а не ссылка на себя же."""
+        upload = _run(_catalog_upload(), "known", ["prices"])
+        page = admin_client.get(
+            reverse("admin:sites_upload_review", args=[upload.pk])
+        ).content.decode()
+        assert "seo-step-link" not in page
+        assert "seo-step-on" in page
+
     def test_known_needs_parts(self, admin_client: Client, base: Site) -> None:
         upload = _catalog_upload()
         admin_client.post(

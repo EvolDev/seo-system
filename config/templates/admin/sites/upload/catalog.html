@@ -31,15 +31,24 @@
     <div class="seo-stat seo-warn"><b>{{ summary.known_groups.rejected|default:0 }}</b><span>отклоняли — с новой ценой</span></div>
     <div class="seo-stat seo-warn"><b>{{ summary.known_needs_decision|default:0 }}</b><span>будут ждать решения (заявка в работе, другой продавец)</span></div>
   </div>
+  <p class="seo-hint">Запись меняет только «цена изменилась»: там рабочая цена сама переходит на
+    новую. «Дешевле рабочей», «дороже рабочей», «отклоняли» и «будут ждать решения» после записи
+    остаются как есть — это материал для разбора, цену там выбираете вы.</p>
   <form method="post" action="{% url 'admin:sites_upload_write' upload.pk %}" class="seo-run-form" data-run-form="known">
     {% csrf_token %}
     <input type="hidden" name="action" value="known">
     <span class="seo-parts">Обновить:
       {% for value, label in parts %}<label><input type="checkbox" name="parts" value="{{ value }}" checked> {{ label }}</label>{% endfor %}
     </span>
-    <button type="submit" class="default seo-run-btn" data-swap="known-btn"{% if not known_total %} disabled{% endif %}>Обновить в базе</button>
+    <button type="submit" class="default seo-run-btn" data-swap="known-btn"{% if not known_total %} disabled{% endif %}>{% if known_done %}Обновить ещё раз{% else %}Обновить в базе{% endif %}</button>
   </form>
   <div class="seo-inline-loader" data-loader hidden></div>
+  <p class="seo-run-done" data-swap="known-done"{% if not known_done %} hidden{% endif %}>
+    {% if known_done %}✓ Обновлено {{ known_done.at|date:"d.m.Y H:i" }} — площадок {{ known_done.sites }}:
+      цены {{ known_done.prices }}, карточки {{ known_done.cards }}{% if known_done.decide %},
+      ждут решения {{ known_done.decide }}{% endif %} ·
+      <a href="{% url 'admin:sites_upload_review' upload.pk %}">Открыть разбор</a>{% endif %}
+  </p>
   <p class="seo-hint">Снимите «метрики», если не хотите, чтобы DR и трафик Collaborator перекрыли ваш замер Ahrefs.</p>
 </section>
 

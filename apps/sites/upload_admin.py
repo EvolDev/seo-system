@@ -927,6 +927,13 @@ class UploadAdmin(RecordAdmin):
             if upload is None
             or upload.kind in (UploadKind.PRICE_LIST, UploadKind.COLLABORATOR_CATALOG)
             else ["Файл", "Колонки", "Сводка до записи", "Записано"],
+            # Шаг «Разбор» — ссылка, как только разбор открывается: до записи
+            # `review_view` всё равно вернул бы на сводку (просьба 25.11.2026).
+            "review_url": _url("review", upload)
+            if upload is not None
+            and upload.status == UploadStatus.DONE
+            and upload.kind in (UploadKind.PRICE_LIST, UploadKind.COLLABORATOR_CATALOG)
+            else None,
         }
 
 
@@ -1000,9 +1007,26 @@ def _catalog_context(upload: Upload) -> dict[str, Any]:
                 "decide": (run.get("counts") or {}).get("needs_decision", 0),
             }
         )
+    # Итог последнего «Обновить в базе» рядом с кнопкой: у неё, в отличие от
+    # двух других, счётчик не обнуляется — по экрану не видно, что она
+    # сработала (просьба 25.11.2026).
+    known_done: dict[str, Any] | None = None
+    for run in (upload.result or {}).get("runs", []):
+        done_action = service.Action(run.get("action", "all"))
+        if done_action not in (service.Action.KNOWN, service.Action.ALL):
+            continue
+        counts = run.get("counts") or {}
+        known_done = {
+            "at": dt.datetime.fromisoformat(run["at"]) if run.get("at") else None,
+            "sites": run.get("sites", 0),
+            "prices": counts.get("offers_created", 0) + counts.get("offers_updated", 0),
+            "cards": counts.get("sites_updated", 0),
+            "decide": counts.get("needs_decision", 0),
+        }
     return {
         "new_total": count.total,
         "known_total": (upload.summary or {}).get("known", 0),
+        "known_done": known_done,
         # Кого в файле нет (ADR-068). Сводка, посчитанная до этой доработки, блока
         # не знает — тогда цифры появятся после «Пересчитать сводку».
         "absent": (upload.summary or {}).get("absent"),

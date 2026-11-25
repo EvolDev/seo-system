@@ -10,6 +10,10 @@
 }
 .seo-steps li.seo-step-on { background: var(--button-bg, #2a65a8); color: var(--button-fg, #fff); }
 .seo-steps li.seo-step-done { background: var(--seo-down-bg); color: var(--seo-down); }
+/* Последний шаг, когда разбор уже открывается: по нему можно пройти. */
+.seo-steps li.seo-step-link { background: var(--seo-info-bg); }
+.seo-steps li.seo-step-link a { color: var(--seo-info); text-decoration: none; }
+.seo-steps li.seo-step-link a:hover { text-decoration: underline; }
 
 .seo-upload-form .form-row { padding: 10px; }
 .seo-radios { display: inline-flex; flex-wrap: wrap; gap: 6px 16px; }
@@ -177,6 +181,14 @@
 }
 
 /* Каталог: «Нет в этом файле» (ADR-068) — предупреждение о выгрузке с фильтром и список. */
+/* Итог последней записи рядом с кнопкой «Обновить в базе». */
+.seo-run-done {
+  max-width: 900px; margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 0.8125rem;
+  background: var(--seo-down-bg, #e3f3e8); color: var(--seo-down, #17803a);
+}
+.seo-run-done[hidden] { display: none; }
+.seo-run-done a { color: inherit; }
+
 .seo-absent-warning { max-width: 900px; margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: var(--seo-up-bg, #fbe9e8); color: var(--seo-up, #c4302b); }
 .seo-absent-list { columns: 2 320px; margin: 6px 0; padding-left: 18px; }
 

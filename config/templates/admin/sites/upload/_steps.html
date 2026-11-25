@@ -1,8 +1,17 @@
-{% comment %}Шаги загрузки: файл → колонки → сводка → разбор (прототип price-review.html).{% endcomment %}
-<ol class="seo-steps">
+{% comment %}Шаги загрузки: файл → колонки → сводка → разбор (прототип price-review.html).
+
+Последний шаг — ссылка, когда разбор уже открывается (`review_url`): нажать
+тянет именно по полоске шагов, а до записи `review_view` вернул бы на сводку
+(просьба 25.11.2026). После записи шаг загорается сам, без перезагрузки:
+блок помечен `data-swap` (seo/uploads.js).{% endcomment %}
+<ol class="seo-steps" data-swap="steps">
   {% for name in steps %}
-    <li class="{% if forloop.counter == step %}seo-step-on{% elif forloop.counter < step %}seo-step-done{% endif %}">
-      {% if forloop.counter < step %}✓{% else %}{{ forloop.counter }}{% endif %}. {{ name }}
-    </li>
+    {% if review_url and forloop.last and forloop.counter != step %}
+      <li class="seo-step-link"><a href="{{ review_url }}">{{ forloop.counter }}. {{ name }}</a></li>
+    {% else %}
+      <li class="{% if forloop.counter == step %}seo-step-on{% elif forloop.counter < step %}seo-step-done{% endif %}">
+        {% if forloop.counter < step %}✓{% else %}{{ forloop.counter }}{% endif %}. {{ name }}
+      </li>
+    {% endif %}
   {% endfor %}
 </ol>
