@@ -4,7 +4,7 @@ description: Что такое тестовый стенд, как на него
 section: how-to
 status: draft
 tasks: []
-updated: 2026-11-30
+updated: 2026-12-01
 since:
 screens: []
 tags: [тестовый стенд, стенд, копия, проверка, пробовать, учётка, технические работы]
