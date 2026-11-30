@@ -131,49 +131,125 @@ def test_changed_data_requires_new_preview(admin_client: Client, placed: Placeme
     assert response.status_code == 409 and "изменились" in response.json()["error"]
 
 
-def test_upload_preserves_blank_headers_rows_and_duplicate_domains(
+def test_import_uses_headers_and_only_selected_placements(
     admin_client: Client, placed: Placement
 ) -> None:
-    raw = b",Month\nexample.com,Oct-26\n,\nexample.com,Sep-26\nmissing.com,Oct-26\n"
+    raw = ",Месяц,Цена размещения статья. EUR,Моя заметка,\n" + "old.test,Jan-99,12,test,\n" * 10001
+    url = reverse("admin:placements_placement_export_designer")
+    imported = admin_client.post(
+        url, {"action": "import", "file": SimpleUploadedFile("sample.csv", raw.encode())}
+    ).json()
+    value = imported["config"]
+    assert [c["source"] for c in value["columns"]] == [
+        "target",
+        "month",
+        "placement_price",
+        "unmapped",
+        "blank",
+    ]
+    assert "token" not in imported and "rows" not in imported
+    value["columns"][3]["source"] = "blank"
+    value["columns"].pop(2)
+    Placement.objects.create(site=Site.objects.create(domain="other.test"), product=placed.product)
+
+    def selected(action: str, **kwargs: Any) -> Any:
+        return admin_client.post(
+            url,
+            {
+                "action": action,
+                "ids": [placed.pk],
+                "payload": json.dumps({"config": value, **kwargs}),
+            },
+        )
+
+    preview = selected("preview").json()
+    assert preview["count"] == 1
+    assert preview["headers"] == ["", "Месяц", "Моя заметка", ""]
+    assert preview["rows"] == [["example.com", "", "", ""]]
+    assert selected("copy", digest=preview["digest"]).json()["rows"] == preview["rows"]
+    csv_file = selected("download", format="csv", digest=preview["digest"])
+    assert list(csv.reader(io.StringIO(csv_file.content.decode("utf-8-sig")), delimiter=",")) == [
+        preview["headers"],
+        *preview["rows"],
+    ]
+
+
+def test_old_fixed_profile_can_be_reused_without_file(
+    admin_client: Client, placed: Placement
+) -> None:
+    value = config("target", "original", "paid")
+    value.update(mode="template", order="file")
+    value["columns"][2]["enabled"] = False
+    ExportProfile.objects.create(
+        user_id=User.objects.get(is_superuser=True).pk,
+        screen=design.SCREEN,
+        name="Old",
+        config=value,
+    )
+    cfg = admin_client.get(reverse("admin:placements_placement_export_designer")).context[
+        "bootstrap"
+    ]["profiles"][0]["config"]
+    assert cfg["mode"] == "custom" and cfg["order"] == "current"
+    assert [c["source"] for c in cfg["columns"]] == ["target", "unmapped", "paid"]
+    assert all(c["enabled"] for c in cfg["columns"])
+    assert ExportProfile.objects.get(name="Old").config == value
+
+
+@pytest.mark.parametrize("delimiter", [",", ";", "\t"])
+def test_sample_delimiter_survives_save(admin_client: Client, delimiter: str) -> None:
+    raw = delimiter.join(["Домен", "Месяц"]) + "\n"
     response = admin_client.post(
         reverse("admin:placements_placement_export_designer"),
-        {"action": "import", "file": SimpleUploadedFile("sample.csv", raw)},
+        {"action": "import", "file": SimpleUploadedFile("sample.csv", raw.encode())},
     )
-    imported = response.json()
-    value = imported["config"]
-    value["columns"][1]["source"] = "original"
-    preview = post(admin_client, "preview", config=value, token=imported["token"]).json()
-    assert len(preview["issues"]) == 3
-    assert preview["count"] == 4 and preview["headers"][0] == ""
-    blocked = post(
-        admin_client,
-        "download",
-        config=value,
-        token=imported["token"],
-        digest=preview["digest"],
-        format="xlsx",
+    value = response.json()["config"]
+    saved = post(admin_client, "save", name="CSV", config=value).json()
+    assert saved["profiles"][0]["config"]["delimiter"] == delimiter
+
+
+@pytest.mark.parametrize("extension", ["csv", "xlsx"])
+def test_empty_header_is_rejected_and_sheet_can_be_selected(
+    admin_client: Client, extension: str
+) -> None:
+    raw = b",,\nexample.test,0,0"
+    if extension == "xlsx":
+        book = Workbook()
+        assert book.active is not None
+        book.active.append([None, None, None])
+        book.active.append(["example.test", 0, 0])
+        book.create_sheet("Report").append(["Домен"])
+        stream = io.BytesIO()
+        book.save(stream)
+        raw = stream.getvalue()
+    response = admin_client.post(
+        reverse("admin:placements_placement_export_designer"),
+        {"action": "import", "file": SimpleUploadedFile("sample." + extension, raw)},
     )
-    assert blocked.status_code == 409
-    decisions = {
-        "2": {"action": "match", "id": placed.pk},
-        "4": {"action": "keep"},
-        "5": {"action": "keep"},
-    }
-    preview = post(
-        admin_client, "preview", config=value, token=imported["token"], decisions=decisions
-    ).json()
-    assert not preview["issues"] and preview["rows"][1] == ["", ""]
-    response = post(
-        admin_client,
-        "copy",
-        config=value,
-        token=imported["token"],
-        decisions=decisions,
-        digest=preview["digest"],
-        start=1,
-        stop=2,
+    assert response.status_code == 400
+    assert "нет заголовков" in response.json()["error"]
+    assert response.json()["sheets"] == (["CSV"] if extension == "csv" else ["Sheet", "Report"])
+
+
+def test_blank_trailing_rows_do_not_hide_domain_sample(admin_client: Client) -> None:
+    raw = ",Месяц\n example.test ,Oct-26\n" + " , \n" * 30
+    response = admin_client.post(
+        reverse("admin:placements_placement_export_designer"),
+        {"action": "import", "file": SimpleUploadedFile("sample.csv", raw.encode())},
     )
-    assert response.json()["rows"] == [["Oct-26"], [""], ["Sep-26"], ["Oct-26"]]
+    assert response.json()["config"]["columns"][0]["source"] == "target"
+
+
+def test_delimiter_with_title_rows_before_csv_header(admin_client: Client) -> None:
+    content = "Отчёт\n" * 30 + "Домен;Месяц\n"
+    result = admin_client.post(
+        reverse("admin:placements_placement_export_designer"),
+        {
+            "action": "import",
+            "header_row": "31",
+            "file": SimpleUploadedFile("report.csv", content.encode()),
+        },
+    )
+    assert [c["source"] for c in result.json()["config"]["columns"]] == ["target", "month"]
 
 
 def test_import_xlsx_sheet_and_header_row(admin_client: Client, placed: Placement) -> None:
@@ -198,7 +274,7 @@ def test_import_xlsx_sheet_and_header_row(admin_client: Client, placed: Placemen
     result = response.json()
     assert result["sheets"] == ["Sheet", "Размещения"]
     assert [c["header"] for c in result["config"]["columns"]] == ["", "Месяц", "Месяц"]
-    assert result["count"] == 1
+    assert [c["source"] for c in result["config"]["columns"]] == ["target", "month", "month"]
 
 
 def test_profiles_are_personal_and_revision_protected(

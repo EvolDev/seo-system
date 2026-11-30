@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from playwright.sync_api import Page, expect
 from pytest_django.live_server_helper import LiveServer
 
@@ -102,33 +102,67 @@ def test_constructor_profile_drag_and_files(
     assert len(rows) == 8 and len(rows[0]) == 5
 
 
-def test_import_order_and_resolve_missing(
+def test_import_columns_and_create_profile(
+    admin_page: Page, live_server: LiveServer, placements: None, tmp_path: Path
+) -> None:
+    page = admin_page
+    page.goto(live_server.url + URL)
+    page.locator("#new-profile").click()
+    expect(page.locator("#columns tr")).to_have_count(0)
+    sample = tmp_path / "sample.csv"
+    sample.write_text(",Месяц\nmissing.com,Oct-26\n")
+    page.locator("#samplefile").set_input_files(sample)
+    page.locator("#importform button[type=submit]").click()
+    expect(page.locator("#server-status")).to_contain_text("Готово: 7 строк, 2 колонок")
+    page.locator("#addcol").click()
+    expect(page.locator("#columns tr")).to_have_count(3)
+    page.get_by_role("button", name="Удалить колонку B", exact=True).click()
+    expect(page.locator("#columns tr")).to_have_count(2)
+    page.locator("#saveform button").click()
+    expect(page.locator("#savedlist button")).to_contain_text("sample")
+    page.reload()
+    page.locator("#savedlist button").click()
+    expect(page.locator("#columns tr").last.locator('[data-action="header"]')).to_have_value(
+        "Моя колонка"
+    )
+    with page.expect_download() as download:
+        page.locator("#download-xlsx").click()
+    path = tmp_path / "designer.xlsx"
+    download.value.save_as(path)
+    sheet = load_workbook(path).active
+    assert sheet is not None and sheet.max_row == 8
+    assert {sheet.cell(i, 1).value for i in range(2, 9)} == {f"site{i}.com" for i in range(7)}
+
+
+def test_import_can_be_undone_with_profile_and_csv_format(
     admin_page: Page, live_server: LiveServer, placements: None, tmp_path: Path
 ) -> None:
     page = admin_page
     page.goto(live_server.url + URL)
     expect(page.locator("#server-status")).to_contain_text("Готово")
-    sample = tmp_path / "sample.csv"
-    sample.write_text(",Месяц\nsite1.com,Oct-26\nmissing.com,Oct-26\nsite0.com,Sep-26\n")
+    page.locator("#presetname").fill("Existing")
+    page.locator("#saveform button").click()
+    expect(page.locator("#replace-profile")).to_be_visible()
+    sample = tmp_path / "columns.csv"
+    sample.write_text("Домен,Месяц\n")
     page.locator("#samplefile").set_input_files(sample)
-    page.locator("#importform button").click()
-    expect(page.locator("#server-status")).to_contain_text("Нужно разобрать 1 строк")
-    page.locator("#tab-issues").click()
-    page.locator('[data-line="3"]').select_option("keep")
-    expect(page.locator("#server-status")).to_contain_text("Готово: 3 строк")
+    page.locator("#importform button[type=submit]").click()
+    expect(page.locator("#columns tr")).to_have_count(2)
     page.locator("#tab-preview").click()
-    expect(page.locator("#preview tbody tr").first.locator("td").nth(1)).to_have_text("site1.com")
-    with (
-        page.expect_response(lambda r: "attachment" in r.headers.get("content-disposition", "")),
-        page.expect_download() as info,
-    ):
-        page.locator("#download-xlsx").click()
-    path = tmp_path / "filled.xlsx"
+    expect(page.locator("#csv-separator")).to_have_value(",")
+    page.locator("#undo-import").click()
+    expect(page.locator("#csv-separator")).to_have_value(";")
+    page.locator("#tab-columns").click()
+    expect(page.locator("#columns tr")).to_have_count(35)
+    expect(page.locator("#presetname")).to_have_value("Existing")
+    expect(page.locator("#replace-profile")).to_be_visible()
+    expect(page.locator("#undo-import")).to_be_hidden()
+    with page.expect_download() as info:
+        page.locator("#download").click()
+    path = tmp_path / "restored.csv"
     info.value.save_as(path)
-    sheet = load_workbook(path).active
-    assert sheet is not None
-    assert [sheet.cell(i, 1).value for i in (2, 3, 4)] == ["site1.com", "missing.com", "site0.com"]
-    assert sheet["B2"].value == "Oct-26"
+    rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig")), delimiter=";"))
+    assert len(rows) == 8 and len(rows[0]) == 35
 
 
 def test_selected_rows_from_list(
@@ -248,3 +282,59 @@ def test_price_source_switch(admin_page: Page, live_server: LiveServer, offer: A
     page.reload()
     expect(working).to_be_checked()
     expect(price.locator(".sample-value")).to_have_text("320.00")
+
+
+def test_designer_forms_fit_and_work_at_different_widths(
+    admin_page: Page, live_server: LiveServer, placements: None, tmp_path: Path
+) -> None:
+    page = admin_page
+    page.goto(live_server.url + URL)
+    expect(page.locator("#server-status")).to_contain_text("Готово")
+    page.locator("#presetname").fill("Отчёт Convertio за ноябрь для команды линкбилдинга")
+    page.locator("#saveform button").click()
+    expect(page.locator("#saved-section")).to_be_visible()
+    for width in (1920, 1440, 1024, 390):
+        page.set_viewport_size({"width": width, "height": 1000})
+        for palette in ("google-dark", "apple-light"):
+            page.evaluate("p=>document.documentElement.dataset.palette=p", palette)
+            # Поля и действия формы полностью помещаются в своей карточке.
+            for selector in (".card", "aside"):
+                for container in page.locator("#seo-export-designer " + selector).all():
+                    assert container.evaluate(
+                        """e => [...e.querySelectorAll('input, select, button')].filter(
+                            n => n.getBoundingClientRect().width > 0
+                        ).every(n => {
+                            const field=n.getBoundingClientRect(), card=e.getBoundingClientRect();
+                            return field.left >= card.left && field.right <= card.right;
+                        })"""
+                    )
+            page.screenshot(path=str(tmp_path / f"designer-{width}-{palette}.png"))
+            page.locator("#seo-export-designer .scope").screenshot(
+                path=str(tmp_path / f"forms-{width}-{palette}.png")
+            )
+    page.set_viewport_size({"width": 1440, "height": 1000})
+    page.get_by_text("Рабочая цена площадки", exact=True).click()
+    expect(page.locator("[name=price-source][value=working]")).to_be_checked()
+    page.get_by_label("Исходная валюта", exact=True).select_option("EUR")
+    expect(page.locator("#currencyhelp")).to_contain_text("EUR")
+    page.get_by_label("Заголовки в строке", exact=True).fill("2")
+    expect(page.locator("#header-row")).to_be_focused()
+
+    # После чтения XLSX подпись и выбор листа появляются вместе.
+    workbook = Workbook()
+    first = workbook.active
+    assert first is not None
+    first.append(["Отчёт"])
+    first.append(["Домен"])
+    second = workbook.create_sheet("Размещения")
+    second.append(["Отчёт"])
+    second.append(["URL статьи"])
+    sample = tmp_path / "two-sheets.xlsx"
+    workbook.save(sample)
+    page.get_by_label("Образец CSV / XLSX").set_input_files(sample)
+    page.get_by_role("button", name="Прочитать образец").click()
+    page.get_by_label("Лист книги").select_option(label="Размещения")
+    page.get_by_role("button", name="Прочитать образец").click()
+    expect(page.locator('#columns [data-action="header"]')).to_have_value("URL статьи")
+    page.get_by_role("button", name="+ Создать новый шаблон", exact=True).click()
+    expect(page.get_by_label("Лист книги")).to_be_hidden()

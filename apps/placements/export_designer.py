@@ -22,7 +22,8 @@ import csv
 import hashlib
 import io
 import json
-from collections import Counter, defaultdict
+import re
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,9 +33,9 @@ from django.db.models import QuerySet
 from apps.placements import export as legacy
 from apps.placements import repeat
 from apps.placements.models import Placement, PlacementLink
-from apps.sites.domains import normalize_domain
 from apps.sites.models import Product
 from apps.sites.rates import convert_cents, latest_rates, to_eur_cents
+from apps.sites.uploads.files import header_key
 from config import export
 
 SCREEN = "placements.placement"
@@ -119,8 +120,7 @@ LABELS: dict[str, tuple[str, str]] = {
     ),
     "month": (
         "Месяц публикации",
-        "Месяц из даты публикации. В загруженном образце выбирай «Сохранить из файла» для "
-        "планового периода.",
+        "Месяц из даты публикации. Для фиксированного периода выбери постоянное значение.",
     ),
     "comment": (
         "Комментарий к размещению",
@@ -168,16 +168,16 @@ LABELS: dict[str, tuple[str, str]] = {
     ),
     "placement_price": (
         "Цена публикации, EUR",
-        "Чья цена — выбор «Цены публикации, анонса и написания» в блоке 03. Не "
+        "Чья цена — выбор «Цены публикации, анонса и написания» в разделе «Цены и валюта». Не "
         "оплаченная сумма: она — в «Итог цене».",
     ),
     "announce_price": (
         "Цена анонса, EUR",
-        "Чья цена — выбор в блоке 03. 0 — бесплатно; пусто — неизвестно.",
+        "Чья цена — выбор в разделе «Цены и валюта». 0 — бесплатно; пусто — неизвестно.",
     ),
     "writing_price": (
         "Цена написания, EUR",
-        "Чья цена — выбор в блоке 03. Не прибавлять к уже записанной «Итог цене».",
+        "Чья цена — выбор в разделе «Цены и валюта». Не прибавлять к уже записанной «Итог цене».",
     ),
     "paid": (
         "Фактически оплачено — валюта размещения",
@@ -364,11 +364,11 @@ def initial(registry: dict[str, Field]) -> dict[str, Any]:
     }
 
 
-def validate(raw: object, registry: dict[str, Field]) -> dict[str, Any]:
+def validate(raw: object, registry: dict[str, Field], *, draft: bool = False) -> dict[str, Any]:
     if not isinstance(raw, dict) or raw.get("version") != 1:
         raise DesignError("Неизвестная версия шаблона.")
     columns = raw.get("columns")
-    if not isinstance(columns, list) or not 1 <= len(columns) <= MAX_COLUMNS:
+    if not isinstance(columns, list) or len(columns) > MAX_COLUMNS or (not columns and not draft):
         raise DesignError(f"Нужно от 1 до {MAX_COLUMNS} колонок.")
     clean: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -415,7 +415,7 @@ def validate(raw: object, registry: dict[str, Field]) -> dict[str, Any]:
     delimiter, decimal = raw.get("delimiter", ";"), raw.get("decimal", ".")
     if delimiter not in (",", ";", "\t") or decimal not in (".", ","):
         raise DesignError("Неверный формат CSV.")
-    if not any(c["enabled"] for c in clean) and mode == "custom":
+    if not any(c["enabled"] for c in clean) and mode == "custom" and not draft:
         raise DesignError("Включите хотя бы одну колонку.")
     # У шаблонов до выбора валюты ключей нет — как было: без пересчёта.
     source, target = raw.get("currency_from", ""), raw.get("currency_to", "")
@@ -426,17 +426,19 @@ def validate(raw: object, registry: dict[str, Field]) -> dict[str, Any]:
     prices = raw.get("price_source", WORKING)
     if prices not in PRICE_SOURCES:
         raise DesignError("Выберите, чьи цены выгружать.")
-    return {
-        "version": 1,
-        "mode": mode,
-        "order": order,
-        "columns": clean,
-        "delimiter": delimiter,
-        "decimal": decimal,
-        "currency_from": source,
-        "currency_to": target,
-        "price_source": prices,
-    }
+    return current_config(
+        {
+            "version": 1,
+            "mode": mode,
+            "order": order,
+            "columns": clean,
+            "delimiter": delimiter,
+            "decimal": decimal,
+            "currency_from": source,
+            "currency_to": target,
+            "price_source": prices,
+        }
+    )
 
 
 def currencies() -> list[str]:
@@ -520,7 +522,6 @@ def _header(spec: dict[str, Any], config: dict[str, Any], registry: dict[str, Fi
     header: str = spec["header"]
     target = config["currency_to"]
     source = spec["source"]
-    # Снятая галочка в образце — значение из файла, его не пересчитывали.
     if target and spec["enabled"] and source in EUR_PRICES and header == registry[source].header:
         return header.replace("EUR", target)
     return header
@@ -578,12 +579,16 @@ def dataset(queryset: QuerySet[Placement], registry: dict[str, Field]) -> list[d
     return result
 
 
-def suggest(headers: list[str], registry: dict[str, Field]) -> dict[str, Any]:
-    aliases = {f.header.casefold().strip(): f.key for f in registry.values()}
-    aliases.update({f.label.casefold().strip(): f.key for f in registry.values()})
+def suggest(
+    headers: list[str], registry: dict[str, Field], samples: list[list[str]]
+) -> dict[str, Any]:
+    def key(title: str) -> str:
+        return header_key(title).replace(". eur", ", eur")
+
+    aliases = {key(f.header): f.key for f in registry.values()}
+    aliases.update({key(f.label): f.key for f in registry.values()})
     aliases.update(
         {
-            "": "target",
             "домен": "target",
             "сайт": "target",
             "площадка": "target",
@@ -595,185 +600,76 @@ def suggest(headers: list[str], registry: dict[str, Field]) -> dict[str, Any]:
         }
     )
     config = initial(registry)
-    config.update(mode="template", order="file")
-    config["columns"] = [
-        {
-            "id": f"c{i}",
-            "index": i,
-            "header": header,
-            "source": "original"
-            if header.casefold().strip() == "месяц"
-            else aliases.get(header.casefold().strip(), "unmapped"),
-            "enabled": True,
-            "constant": "",
-        }
-        for i, header in enumerate(headers)
-    ]
-    # Единственный пустой A обычно содержит домены; остальные пустые поля не угадываем.
-    for col in config["columns"][1:]:
-        if not col["header"]:
-            col["source"] = "original"
+    columns = []
+    for index, header in enumerate(headers):
+        source = aliases.get(key(header), "unmapped")
+        if not header.strip():
+            values = [row[index] for row in samples if index < len(row) and row[index]]
+            if not values:
+                source = "blank"
+            elif all(re.fullmatch(r"(?:[\w-]+\.)+[a-zA-Zа-яА-Я]{2,63}", v) for v in values):
+                source = "target"
+        columns.append(
+            {
+                "id": f"c{index}",
+                "index": index,
+                "header": header,
+                "source": source,
+                "enabled": True,
+                "constant": "",
+            }
+        )
+    config["columns"] = columns
     return config
+
+
+def current_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Старые профили хранят настройки колонок, но значения образца недоступны."""
+    fixed = config.get("mode") == "template"
+    columns = []
+    for column in config["columns"]:
+        if column["source"] == "original":
+            column = {**column, "source": "unmapped" if column["header"] else "blank"}
+        columns.append({**column, "enabled": True} if fixed else column)
+    return {**config, "columns": columns, "mode": "custom", "order": "current"}
 
 
 @dataclass
 class Plan:
     sheet: export.Sheet
-    issues: list[dict[str, Any]]
-    row_numbers: list[int]
     digest: str
 
 
 def build_plan(
-    records: list[dict[str, Any]],
-    config: dict[str, Any],
-    registry: dict[str, Field],
-    template: dict[str, Any] | None = None,
-    decisions: dict[str, Any] | None = None,
+    records: list[dict[str, Any]], config: dict[str, Any], registry: dict[str, Field]
 ) -> Plan:
-    decisions = decisions or {}
-    if any(
-        not isinstance(d, dict)
-        or d.get("action") not in ("keep", "exclude", "match")
-        or (d.get("action") == "match" and type(d.get("id")) is not int)
-        for d in decisions.values()
-    ):
-        raise DesignError("Неверное решение для строки образца.")
-    if template is not None and any(
-        c["index"] is not None and c["index"] >= len(template["headers"]) for c in config["columns"]
-    ):
-        raise DesignError("Колонка выходит за границы образца.")
-    if config["mode"] == "template" and template is None:
-        raise DesignError("Для фиксированного порядка загрузите файл-образец.")
-    specs = (
-        config["columns"]
-        if config["mode"] == "template"
-        else [c for c in config["columns"] if c["enabled"]]
-    )
-    if config["mode"] == "template":
-        if len(specs) != len(template["headers"]):  # type: ignore[index]
-            raise DesignError("Количество колонок не совпадает с образцом.")
-        specs = sorted(specs, key=lambda c: c["index"] if c["index"] is not None else -1)
-        if [c["index"] for c in specs] != list(range(len(specs))):
-            raise DesignError("Колонки образца должны сохранять исходные позиции.")
+    specs = [c for c in config["columns"] if c["enabled"]]
+    if not specs:
+        raise DesignError("Добавьте или включите хотя бы одну колонку.")
+    for spec in specs:
+        if spec["source"] == "unmapped":
+            raise DesignError(
+                f"Выберите источник для колонки «{spec['header'] or 'без заголовка'}»."
+            )
     columns = [
         export.Column(
             _header(c, config, registry),
-            registry[c["source"]].column.kind
-            if c["source"] in registry and c["enabled"]
-            else export.Kind.TEXT,
+            registry[c["source"]].column.kind if c["source"] in registry else export.Kind.TEXT,
             registry[c["source"]].column.width if c["source"] in registry else 24,
         )
         for c in specs
     ]
-    issues: list[dict[str, Any]] = []
-    order: list[tuple[int, dict[str, Any] | None, list[str] | None, bool]] = []
-    by_id = {r["pk"]: r for r in records}
-    if config["order"] == "file":
-        if template is None:
-            raise DesignError("Загрузите образец, чтобы сохранить его порядок строк.")
-        domain_col = next((c["index"] for c in config["columns"] if c["source"] == "target"), None)
-        if domain_col is None:
-            raise DesignError("Сопоставьте колонку домена с полем «Домен площадки».")
-
-        def original(cells: list[str], key: str) -> str:
-            col = next((c for c in config["columns"] if c["source"] == key), None)
-            return cells[col["index"]] if col is not None and col["index"] is not None else ""
-
-        domains: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for r in records:
-            domains[normalize_domain(r["site__domain"])].append(r)
-        repeats = Counter(
-            normalize_domain(r["cells"][domain_col])
-            for r in template["rows"]
-            if r["cells"][domain_col].strip()
-        )
-        for row in template["rows"]:
-            line, cells = row["line"], row["cells"]
-            decision = decisions.get(str(line), {})
-            if decision.get("action") == "exclude":
-                continue
-            if decision.get("action") == "keep" or not any(cells):
-                order.append((line, None, cells, True))
-                continue
-            domain = normalize_domain(cells[domain_col])
-            candidates = domains.get(domain, [])
-            picked = None
-            reason = "Не найдено в текущем отборе"
-            if decision.get("action") == "match":
-                picked = by_id.get(decision.get("id"))
-                if picked is None or normalize_domain(picked["site__domain"]) != domain:
-                    raise DesignError(
-                        f"Строка {line}: размещение не входит в отбор или другой домен."
-                    )
-            else:
-                record_id, url, seller = (
-                    original(cells, k) for k in ("record_id", "article_url", "seller")
-                )
-                exact = [
-                    r
-                    for r in candidates
-                    if (record_id and str(r["pk"]) == record_id)
-                    or (url and r["article_url"] == url)
-                ]
-                if len(exact) == 1:
-                    picked = exact[0]
-                elif len(candidates) == 1 and repeats[domain] == 1:
-                    candidate = candidates[0]
-                    if (url and url != candidate["article_url"]) or (
-                        seller and seller != candidate["seller__name"]
-                    ):
-                        reason = "URL статьи или продавец отличаются"
-                    else:
-                        picked = candidate
-                elif candidates:
-                    reason = "Повтор домена или несколько размещений"
-            if picked is None:
-                issues.append(
-                    {
-                        "line": line,
-                        "domain": domain,
-                        "reason": reason,
-                        "candidates": [
-                            {"id": r["pk"], "seller": r["seller__name"], "url": r["article_url"]}
-                            for r in candidates
-                        ],
-                    }
-                )
-            order.append((line, picked, cells, False))
-    else:
-        order = [(i, r, None, False) for i, r in enumerate(records, 1)]
-    table: list[list[export.Value]] = []
-    lines: list[int] = []
-    for line, record, cells, keep in order:
-        values: list[export.Value] = []
-        for spec in specs:
-            source, index = spec["source"], spec["index"]
-            previous = cells[index] if cells is not None and index is not None else None
-            preserving = source == "original" or (
-                config["mode"] == "template" and not spec["enabled"]
-            )
-            if keep or preserving:
-                if cells is None:
-                    raise DesignError("«Сохранить из файла» доступно только с порядком по образцу.")
-                value: export.Value = previous
-            elif source == "constant":
-                value = spec["constant"]
-            elif source == "blank":
-                value = None
-            elif source == "unmapped":
-                raise DesignError(f"Выберите источник для колонки «{spec['header']}».")
-            else:
-                value = record["values"].get(source) if record is not None else previous
-            values.append(value)
-        table.append(values)
-        lines.append(line)
+    table = [
+        [
+            c["constant"] if c["source"] == "constant" else record["values"].get(c["source"])
+            for c in specs
+        ]
+        for record in records
+    ]
     digest = hashlib.sha256(
-        json.dumps(
-            [config, table, issues, lines], ensure_ascii=False, default=str, sort_keys=True
-        ).encode()
+        json.dumps([config, table], ensure_ascii=False, default=str, sort_keys=True).encode()
     ).hexdigest()
-    return Plan(export.Sheet("Размещения", columns, table), issues, lines, digest)
+    return Plan(export.Sheet("Размещения", columns, table), digest)
 
 
 def display(column: export.Column, value: export.Value, config: dict[str, Any]) -> str:

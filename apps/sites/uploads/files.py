@@ -16,10 +16,12 @@ import datetime as dt
 import io
 import re
 import warnings
+from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
@@ -311,6 +313,54 @@ def _cell_value(cell: Any) -> object:
     if grouped and float(value).is_integer() and abs(value) >= GROUP:
         return Grouped(value)
     return value
+
+
+def read_column_sample(
+    file: IO[Any], suffix: str, sheet: int, header_row: int, max_columns: int
+) -> tuple[list[str], list[str], list[list[str]], str | None]:
+    """Заголовок и до 25 последних непустых строк для колонок без названия."""
+
+    def sample(rows: Iterator[Sequence[object]]) -> tuple[list[str], list[list[str]]]:
+        header = next(islice(rows, header_row - 1, header_row), ())
+        if not header or all(is_blank(v) for v in header):
+            return [], []
+        if len(header) > max_columns:
+            return [show(v) for v in header], []
+        headers = [show(v) for v in header]
+        tail: deque[list[str]] = deque(maxlen=25)
+        if not all(headers):
+            for row in rows:
+                cells = [show(v).strip() for v in row[: len(headers)]]
+                if any(cells):
+                    tail.append(cells)
+        return headers, list(tail)
+
+    if suffix != ".xlsx":
+        text = _decode(file.read())
+        stream = io.StringIO(text, newline="")
+        delimiter = _delimiter(
+            "".join(islice(stream, header_row - 1, header_row - 1 + HEADER_SEARCH_ROWS))
+        )
+        stream.seek(0)
+        try:
+            headers, samples = sample(csv.reader(stream, delimiter=delimiter))
+        except csv.Error as error:
+            raise FileError(f"Не удалось прочитать строку CSV: {error}") from error
+        return ["CSV"], headers, samples, delimiter
+
+    try:
+        workbook = load_workbook(file, read_only=True, data_only=True)
+    except Exception as error:
+        raise FileError(f"Не удалось открыть XLSX: {error}") from error
+    try:
+        names = [ws.title for ws in workbook.worksheets]
+        if not 0 <= sheet < len(names):
+            raise FileError("Выберите лист книги.")
+        rows = workbook.worksheets[sheet].iter_rows(values_only=True)
+        headers, samples = sample(rows)
+        return names, headers, samples, None
+    finally:
+        workbook.close()
 
 
 def _read_csv(raw: bytes) -> list[tuple[object, ...]]:
