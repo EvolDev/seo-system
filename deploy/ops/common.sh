@@ -43,8 +43,23 @@ on_server() {
 }
 
 # Значение из файла окружения: env_value <файл> <КЛЮЧ>. Сам файл не исполняется.
+# Читает, как Docker Compose: значение в кавычках — как есть, без кавычек — до
+# комментария « #» и без пробелов по краям («SITE_ADDRESS=1.2.3.4  # IP сервера»).
 env_value() {
-    sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1 | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' || true
+    local value
+    value=$(sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1) || true
+    case "$value" in
+        \"*)
+            value=${value#\"}
+            value=${value%%\"*}
+            ;;
+        \'*)
+            value=${value#\'}
+            value=${value%%\'*}
+            ;;
+        *) value=$(printf '%s' "$value" | sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//') ;;
+    esac
+    printf '%s\n' "$value"
 }
 
 # docker compose нужного режима. Тестовая копия берёт свой файл окружения —

@@ -129,7 +129,7 @@ class TestAddresses:
     def test_foreign_address_aborted(self, on_stand: Any, client: Client) -> None:
         on_stand.URL_ROOT = "stend-proverki/"
         response = client.get("/admin/")
-        assert response.status_code == 404
+        assert response.status_code == 204
         assert response[stand.ABORT_HEADER] == "1"
         assert client.get("/healthz").status_code == 200
 

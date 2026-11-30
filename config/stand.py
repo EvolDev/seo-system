@@ -114,7 +114,9 @@ class StandMiddleware:
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         if settings.STAND and not _inside(request.path):
-            response = HttpResponse(status=404)
+            # 204, а не 404: ответ до человека не дойдёт (Caddy обрывает), а 404
+            # Django пишет в журнал — браузер спрашивает /favicon.ico на каждой странице.
+            response = HttpResponse(status=204)
             response[ABORT_HEADER] = "1"
             return response
         return self.get_response(request)
