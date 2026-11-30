@@ -36,7 +36,7 @@
   function csrfToken() {
     var input = document.querySelector("input[name=csrfmiddlewaretoken]");
     if (input) return input.value;
-    var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    var match = document.cookie.match(new RegExp("(?:^|;\\s*)" + ((document.querySelector("meta[name=seo-csrf-cookie]") || {}).content || "csrftoken") + "=([^;]+)"));
     return match ? decodeURIComponent(match[1]) : "";
   }
 
@@ -93,6 +93,7 @@
     item.appendChild(close);
     toastBox().appendChild(item);
     return {
+      remove: function () { item.remove(); },
       set: function (kind, title, text, href, label) {
         item.className = "seo-toast is-" + kind;
         head.textContent = title;
@@ -118,6 +119,12 @@
     box.set("info", "Collaborator", "Ставлю в очередь…");
     try {
       var started = await post(button.getAttribute("data-url"));
+      if (started.stand && window.seoStand) {
+        // Тестовый стенд: окно «здесь отключено» (seo/stand.js, ADR-085).
+        box.remove();
+        window.seoStand.show(started.error);
+        return;
+      }
       if (started.error) {
         box.set("error", "Collaborator", started.error);
         return;

@@ -36,7 +36,7 @@
   function csrfToken() {
     var input = document.querySelector("input[name=csrfmiddlewaretoken]");
     if (input) return input.value;
-    var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    var match = document.cookie.match(new RegExp("(?:^|;\\s*)" + ((document.querySelector("meta[name=seo-csrf-cookie]") || {}).content || "csrftoken") + "=([^;]+)"));
     return match ? decodeURIComponent(match[1]) : "";
   }
 
@@ -84,7 +84,13 @@
       }
     }
     set(kind, title, text);
-    return { set: set };
+    return { set: set, remove: function () { item.remove(); } };
+  }
+
+  // Тестовый стенд: вместо ошибки — окно «здесь отключено» (seo/stand.js, ADR-085).
+  function standOff(text) {
+    if (window.seoStand) window.seoStand.show(text);
+    else toast("error", "Тестовый стенд", text);
   }
 
   function sleep(ms) {
@@ -137,6 +143,12 @@
       started = await fetchJson(checkUrl, { method: "POST", body: form });
     } catch (error) {
       progress.set("error", "Проверка не запущена", error.message);
+      items.forEach(function (item) { item.view.busy(false); });
+      return;
+    }
+    if (started.stand) {
+      progress.remove();
+      standOff(started.error);
       items.forEach(function (item) { item.view.busy(false); });
       return;
     }
@@ -433,6 +445,10 @@
     urlBusy(true);
     try {
       var started = await fetchJson(form.getAttribute("action"), { method: "POST", body: body });
+      if (started.stand) {
+        standOff(started.error);
+        return;
+      }
       if (started.error) {
         verdict("error", "Проверить не удалось", started.error);
         return;

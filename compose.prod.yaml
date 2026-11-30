@@ -53,6 +53,11 @@ services:
     # Загруженные файлы продавцов и каталога (ADR-044): их разбирает воркер.
     volumes:
       - uploads:/app/uploads
+    # Caddy зовёт приложение по имени web, а не app: в сети gate (ниже) приложение
+    # тестового стенда — тоже «app», и имя было бы двусмысленным (ADR-085).
+    networks:
+      default:
+        aliases: [web]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
       interval: 10s
@@ -234,6 +239,8 @@ services:
     ports:
       - "${HTTP_BIND:-80}:80"
       - "${HTTPS_BIND:-443}:443"
+      # Вход к тестовому стенду (ADR-085): стенд выключен — обрыв без ответа.
+      - "${STAND_BIND:-8443}:8443"
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?задайте SITE_ADDRESS — домен системы}
       # Секретный путь системы (ADR-081); без него приложение не стартует само.
@@ -243,8 +250,13 @@ services:
     volumes:
       # z — метка SELinux (AlmaLinux): иначе Caddy не прочитает файл с диска.
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      # Страница «Технические работы» на время выкладки (ADR-085).
+      - ./deploy/maintenance:/srv/maintenance:ro,z
       - caddy_data:/data
       - caddy_config:/config
+    networks:
+      - default
+      - gate
     depends_on:
       app:
         condition: service_healthy
@@ -252,6 +264,11 @@ services:
       resources:
         limits:
           memory: 256M
+
+# Сеть входа к тестовому стенду (ADR-085, deploy/stand/): в ней только Caddy и
+# приложение стенда — база и Redis прода стенду не видны.
+networks:
+  gate:
 
 volumes:
   pgdata:

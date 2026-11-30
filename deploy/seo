@@ -4,7 +4,8 @@
 #
 #   deploy/seo                 — на сервере (есть метка .seo-server) или локально
 #   deploy/seo server          — сервер: обновить, откатить, службы, бэкапы…
-#   deploy/seo rehearsal       — то же на тестовой копии прода (8003)
+#   deploy/seo stand           — тестовый стенд: обновить на ветку, данные, вход
+#   deploy/seo rehearsal       — то же, что server, на тестовой копии прода (8003)
 #   deploy/seo local           — локальная версия: копия базы, вход на сервер
 #   deploy/seo <режим> --run <действие> [--yes]   — без меню
 #
@@ -12,7 +13,9 @@
 # restart-app, restart-queue, restart-all, errors, backup-now, base-now,
 # restore-test, backup-list, restore-copy, restore-copy-stop, restore-rollback,
 # restore-full, disk, prune, local-backup, local-list. Время для restore-* —
-# переменная SEO_WHEN («2026-11-20 14:05»).
+# переменная SEO_WHEN («2026-11-20 14:05»). У стенда (deploy/seo stand --run …):
+# status, update (ветка — SEO_STAND_BRANCH), data (SEO_STAND_FROM: prod, local,
+# date:<день>, file:<путь>), days, on, off, logins, password, remove.
 #
 # Весь пульт — функции, работа начинается последней строкой: оболочка читает
 # файл целиком заранее, и обновление, которое меняет сам пульт, не подсунет
@@ -22,7 +25,7 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 # shellcheck source=deploy/ops/common.sh
 source "$DIR/ops/common.sh"
-for part in status release services backups manual local; do
+for part in status release services backups manual local stand; do
     # shellcheck source=/dev/null
     source "$DIR/ops/$part.sh"
 done
@@ -53,6 +56,7 @@ server_menu() {
             restore "Восстановление" \
             manual "Ручные команды" \
             maintenance "Обслуживание: диск, старые образы, история" \
+            stand "Тестовый стенд →" \
             quit "Выход")
         case "$choice" in
             status) op_status ;;
@@ -64,6 +68,7 @@ server_menu() {
             restore) op_restore || true ;;
             manual) op_manual || true ;;
             maintenance) op_maintenance || true ;;
+            stand) op_stand ;;
             quit | "") return 0 ;;
         esac
     done
@@ -117,9 +122,9 @@ main() {
         if [ -f "$ROOT/.seo-server" ]; then MODE=server; else MODE=local; fi
     fi
     case "$MODE" in
-        server | rehearsal | local) ;;
+        server | stand | rehearsal | local) ;;
         *)
-            echo "Режим — server, rehearsal или local (описание — в начале deploy/seo)." >&2
+            echo "Режим — server, stand, rehearsal или local (описание — в начале deploy/seo)." >&2
             return 2
             ;;
     esac
@@ -146,11 +151,17 @@ main() {
     done
 
     if [ -n "$action" ]; then
-        run_action "$action"
+        if [ "$MODE" = stand ]; then
+            stand_run_action "$action"
+        else
+            run_action "$action"
+        fi
         return
     fi
     if [ "$MODE" = local ]; then
         local_menu
+    elif [ "$MODE" = stand ]; then
+        stand_menu
     else
         server_menu
     fi

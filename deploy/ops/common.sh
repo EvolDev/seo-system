@@ -5,7 +5,11 @@
 #
 # Режимы:
 #   server     — на сервере: проект compose «seo», файл compose.prod.yaml;
-#   rehearsal  — тестовая копия прода в локальной версии (8003, эмулятор S3);
+#   stand      — тестовый стенд: проект «seo-stand», compose.prod.yaml и
+#                deploy/stand/ (на сервере и в локальной версии, ADR-085);
+#                адрес — как у прода, порт 8443;
+#   rehearsal  — тестовая копия прода в локальной версии (8003, эмулятор S3) —
+#                для проверок бэкапов и восстановления;
 #   local      — локальная версия: копия её базы, вход в меню сервера.
 # Каждое действие — функция op_*: её зовёт меню, а `--run <действие>` — без меню
 # (так пульт проверяется на тестовой копии и годится для автоматизации).
@@ -21,13 +25,26 @@ PG_IMAGE=seo-system-postgres:latest
 BRANCH=${SEO_BRANCH:-main}
 # Всё, что делают скрипты бэкапа (deploy/backup/), — в контейнере backup.
 BACKUP_LIB=/usr/local/lib/seo-backup
+# Настройки тестового стенда — заводит пульт (deploy/ops/stand.sh), не в git.
+STAND_ENV="$ROOT/.env.stand"
 
 project() {
     case "$MODE" in
         server) echo seo ;;
+        stand) echo seo-stand ;;
         rehearsal) echo seo-rehearsal ;;
         local) echo seo-system ;;
     esac
+}
+
+# Пульт запущен на сервере (метка .seo-server, docs/18-SERVER-SETUP.md §2.2).
+on_server() {
+    [ -f "$ROOT/.seo-server" ]
+}
+
+# Значение из файла окружения: env_value <файл> <КЛЮЧ>. Сам файл не исполняется.
+env_value() {
+    sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1 | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' || true
 }
 
 # docker compose нужного режима. Тестовая копия берёт свой файл окружения —
@@ -36,6 +53,14 @@ dc() {
     case "$MODE" in
         server)
             docker compose -p seo -f "$ROOT/compose.prod.yaml" "$@"
+            ;;
+        stand)
+            # Стенд на сервере — за Caddy прода, в локальной версии — со своим.
+            local place=local
+            on_server && place=server
+            ENV_FILE="$STAND_ENV" docker compose -p seo-stand -f "$ROOT/compose.prod.yaml" \
+                -f "$ROOT/deploy/stand/compose.yaml" -f "$ROOT/deploy/stand/$place.yaml" \
+                --env-file "$STAND_ENV" "$@"
             ;;
         rehearsal)
             : "${SEO_REHEARSAL_ENV:?задайте SEO_REHEARSAL_ENV — путь к rehearsal.env}"
@@ -78,6 +103,13 @@ copy_targets_text() {
 site_url() {
     if [ "$MODE" = rehearsal ]; then
         echo "https://localhost:8003"
+    elif [ "$MODE" = stand ]; then
+        # Локальный стенд — без HTTPS (deploy/stand/local.yaml).
+        if on_server; then
+            echo "https://$(env_value "$STAND_ENV" SITE_ADDRESS):8443"
+        else
+            echo "http://localhost:8443"
+        fi
     else
         echo "https://$(dc exec -T caddy printenv SITE_ADDRESS 2>/dev/null)"
     fi
@@ -86,6 +118,10 @@ site_url() {
 # Сайт отвечает «ok» через Caddy — так же, как людям.
 # Секретный путь системы (ADR-081): снаружи открыт только он.
 site_path() {
+    if [ "$MODE" = stand ]; then
+        env_value "$STAND_ENV" SITE_PATH
+        return
+    fi
     dc exec -T app printenv SITE_PATH 2>/dev/null || true
 }
 

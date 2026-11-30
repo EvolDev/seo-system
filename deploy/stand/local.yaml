@@ -1,0 +1,20 @@
+# Тестовый стенд в локальной версии (ADR-085): свой Caddy, наружу — только
+# http://localhost:8443/<путь>/. Без HTTPS (deploy/stand/Caddyfile.local): самодельному
+# сертификату localhost браузеры не доверяют. Cookie стенда — без пометки «только
+# HTTPS» (STAND_PLAIN_HTTP), имена — свои, локальную версию на 8000 не задевают.
+services:
+  app:
+    environment:
+      STAND_PLAIN_HTTP: "true"
+
+  worker:
+    environment:
+      STAND_PLAIN_HTTP: "true"
+
+  caddy:
+    ports: !override
+      - "127.0.0.1:${STAND_BIND:-8443}:8443"
+    volumes: !override
+      - ./deploy/stand/Caddyfile.local:/etc/caddy/Caddyfile:ro,z
+      - caddy_data:/data
+      - caddy_config:/config

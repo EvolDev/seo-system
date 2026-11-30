@@ -11,7 +11,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 _TRUE = frozenset({"1", "true", "yes", "on"})
 _FALSE = frozenset({"0", "false", "no", "off"})
-_ENVIRONMENTS = frozenset({"local", "prod"})
+_ENVIRONMENTS = frozenset({"local", "prod", "stand"})
 
 
 def _raw(name: str) -> str | None:
@@ -69,7 +69,7 @@ def env_list(name: str, default: list[str] | None = None) -> list[str]:
 
 
 def settings_module() -> str:
-    """Модуль настроек Django по DJANGO_ENV: `config.settings.local` или `.prod`.
+    """Модуль настроек Django по DJANGO_ENV: `config.settings.local`, `.prod` или `.stand`.
 
     Значения по умолчанию нет: прод, по ошибке запущенный с локальными
     настройками, хуже, чем прод, который не стартовал.

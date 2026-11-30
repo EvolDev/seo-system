@@ -139,6 +139,16 @@ PRIMARY_PRODUCT_DOMAIN=convertio.co
 - любой ключ, попавший в git, считается скомпрометированным и ротируется,
   даже если коммит отменён.
 
+**Тестовый стенд** (ADR-085) — свой файл `.env.stand`, его заводит пульт
+(`deploy/seo stand`), в `.env.example` его ключей нет: `DJANGO_ENV=stand`, свои
+`DJANGO_SECRET_KEY` и `POSTGRES_*`, `SITE_ADDRESS`, `SITE_PATH`, `TLS_MODE`,
+`TIME_ZONE` — как у прода, `LOGIN_OTP_REQUIRED=false`, `STAND_ADMIN_PASSWORD` —
+пароль `stand-admin`. `STAND_PLAIN_HTTP=true` ставит `deploy/stand/local.yaml`:
+локальный стенд — без HTTPS. `STAND_BIND` — порт стенда у Caddy (по умолчанию
+8443), подстановка compose. Ключей Serper, Collaborator, B2 и `SENTRY_DSN` у
+стенда нет. Какие задачи очереди можно ставить, — `QUEUE_ALLOWED_TASKS` в
+настройках стенда (`config/settings/stand.py`), не переменная окружения.
+
 ---
 
 ## 2. Правила и пороги

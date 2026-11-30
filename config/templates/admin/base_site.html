@@ -6,7 +6,7 @@
 этим именем — сначала наш (TEMPLATES["DIRS"]), затем тему, — поэтому extends
 продолжает её шаблон, а не этот же. Расцветки — config/static/seo/admin-palettes.css.
 {% endcomment %}
-{% load static seo_assets seo_docs working_product %}
+{% load static seo_assets seo_docs seo_stand working_product %}
 
 {% block title %}{% if title %}{{ title }} | {% endif %}SEO-система{% endblock %}
 
@@ -49,6 +49,9 @@
 <script src="{% asset 'seo/menus.js' %}" defer></script>
 <script src="{% asset 'seo/domain-search.js' %}" defer></script>
 <script src="{% asset 'seo/edit-lock.js' %}" defer></script>
+{# Имя cookie CSRF для наших скриптов; на тестовом стенде — его плашка и окно #}
+{# «здесь отключено» (ADR-085). #}
+{% stand_head %}
 <script>
   // Расцветку ставим до первой отрисовки, иначе страница мигнёт чужими цветами.
   // Выбор помнит браузер; в первый раз — по настройке системы (светлая / тёмная).
@@ -80,6 +83,7 @@
 {# Рядом с названием — рабочий продукт, свой у каждого (E9-12, ADR-057). #}
 {% block branding %}
 <h1 id="site-name"><a href="{% url 'admin:index' %}"><span>SEO-система</span></a></h1>
+{% stand_plate %}
 {% working_product_switch %}
 {% endblock %}
 

@@ -1,4 +1,4 @@
-# Пульт в локальной версии: копия её базы, вход в меню сервера, тестовая копия.
+# Пульт в локальной версии: копия её базы, вход в меню сервера, тестовый стенд.
 # shellcheck disable=SC2016  # $POSTGRES_USER и т. п. раскрывает оболочка контейнера
 #
 # Копия базы — pg_dump: базу только читает, работать в это время можно. Файл —
@@ -79,14 +79,6 @@ op_server_ssh() {
         "cd ${SEO_SERVER_DIR:-/srv/seo-system} && ./deploy/seo server" || true
 }
 
-op_rehearsal() {
-    if [ -z "${SEO_REHEARSAL_ENV:-}" ]; then
-        ui_show "Тестовая копия" "Не задан SEO_REHEARSAL_ENV — путь к файлу окружения тестовой копии (README, «Прод и тестовая копия прода»)."
-        return 0
-    fi
-    "$ROOT/deploy/seo" rehearsal
-}
-
 local_menu() {
     local choice
     while true; do
@@ -95,14 +87,14 @@ local_menu() {
             list "Копии локальной базы" \
             prune "Удалить старые копии (кроме десяти последних)" \
             server "Меню сервера (по SSH)" \
-            rehearsal "Тестовая копия прода (8003)" \
+            stand "Тестовый стенд (https://localhost:8443) →" \
             quit "Выход")
         case "$choice" in
             backup) op_local_backup ;;
             list) op_local_list ;;
             prune) op_local_prune ;;
             server) op_server_ssh ;;
-            rehearsal) op_rehearsal ;;
+            stand) op_stand ;;
             quit | "") return 0 ;;
         esac
     done

@@ -1,0 +1,65 @@
+# Тестовый стенд (ADR-085): compose.prod.yaml с этим файлом, проект seo-stand,
+# тот же образ, что потом уйдёт на прод. Запускает и обновляет пульт:
+#   deploy/seo stand            (docs/17-OPERATIONS.md §7)
+# Второй файл — где стенд живёт: deploy/stand/server.yaml (вход через Caddy
+# прода на 8443) или deploy/stand/local.yaml (свой Caddy в локальной версии).
+#
+# Отличия от прода: настройки стенда (DJANGO_ENV=stand — свои cookie, только
+# загрузки в очереди, вход без кода), меньше памяти, один воркер, нет beat,
+# бэкапов и хранилища. Настройки — файл .env.stand, его заводит пульт.
+services:
+  app:
+    environment:
+      # Поверх файла окружения: даже с чужим файлом это стенд, а не прод.
+      DJANGO_ENV: stand
+      WEB_WORKERS: "2"
+    networks:
+      gate:
+        # Под этим именем стенд ищет Caddy (deploy/Caddyfile, порт 8443).
+        aliases: [stand-app]
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  # Только загрузки файлов: остальные задачи на стенде запрещены (config/stand.py).
+  worker:
+    command: celery -A config worker --concurrency=1
+    environment:
+      DJANGO_ENV: stand
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+  # Расписания, бэкапов и хранилища копий у стенда нет.
+  beat:
+    profiles: ["off"]
+  backup:
+    profiles: ["off"]
+  storage:
+    profiles: ["off"]
+
+  # База — меньше памяти, без архива WAL.
+  postgres:
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
+    shm_size: 256m
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  redis:
+    deploy:
+      resources:
+        limits:
+          memory: 128M

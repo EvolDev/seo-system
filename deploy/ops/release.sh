@@ -9,6 +9,17 @@
 
 HISTORY="$ROOT/deploy/logs/history"
 
+# Стояла ли версия на тестовом стенде (строка «stand» в истории, ADR-085).
+stand_checked_text() {
+    local when
+    when=$(awk -v v="$1" '$3 == "stand" && $5 == v {print $1 " " $2}' "$HISTORY" 2>/dev/null | tail -n 1)
+    if [ -n "$when" ]; then
+        echo "На тестовом стенде эта версия стояла с $when."
+    else
+        echo "На тестовом стенде эта версия не запускалась."
+    fi
+}
+
 history_add() {
     mkdir -p "$LOG_DIR"
     printf '%s %s %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$1" "$2" "$3" >>"$HISTORY"
@@ -69,7 +80,7 @@ op_update() {
         return 1
     fi
     changes=$(git log --format='• %s' "$current..$target" | head -20)
-    ui_confirm "Обновить $(short_sha "$current") → $(short_sha "$target")?"$'\n\n'"$changes"$'\n\n'"Перед обновлением — снимок базы. Сайт будет недоступен около минуты." \
+    ui_confirm "Обновить $(short_sha "$current") → $(short_sha "$target")?"$'\n\n'"$changes"$'\n\n'"$(stand_checked_text "$(short_sha "$target")")"$'\n'"Перед обновлением — снимок базы. Пока сайт перезапускается (около минуты), людям показывается «Технические работы»." \
         || return 0
     run_logged update do_update "$current" "$target"
 }
@@ -87,11 +98,16 @@ do_update() {
     done_msg "$(git -C "$ROOT" log -1 --format='%h %s')"
 
     say "Сборка образов"
-    ver "$version" dc build app || {
-        git -C "$ROOT" reset --hard --quiet "$current"
-        fail "сборка не удалась — код возвращён, работает прежняя версия"
-        return 1
-    }
+    if docker image inspect "$APP_IMAGE:$version" >/dev/null 2>&1; then
+        # Тот же образ, что был на тестовом стенде (ADR-085), — не пересобираем.
+        done_msg "образ $version уже собран — $(stand_checked_text "$version")"
+    else
+        ver "$version" dc build app || {
+            git -C "$ROOT" reset --hard --quiet "$current"
+            fail "сборка не удалась — код возвращён, работает прежняя версия"
+            return 1
+        }
+    fi
     dc build postgres
 
     say "Миграции"

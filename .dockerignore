@@ -13,6 +13,8 @@ __pycache__/
 .pytest_cache/
 
 .claude/
+# Тестовый стенд: исходники сборки и временные файлы пульта (ADR-085)
+.stand/
 .idea/
 .vscode/
 site/

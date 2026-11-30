@@ -75,6 +75,10 @@ MIDDLEWARE = [
     "config.changes.ChangeContextMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Задача, отключённая на тестовом стенде, — окно «здесь отключено», а не
+    # ошибка (ADR-085). Вне стенда ничего не делает. После MessageMiddleware:
+    # обычной странице он оставляет сообщение.
+    "config.stand.StandMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -101,6 +105,7 @@ TEMPLATES = [
                 "seo_docs": "config.user_docs",
                 "seo_status": "apps.placements.status_tags",
                 "seo_search": "apps.sites.search_tags",
+                "seo_stand": "config.stand",
             },
         },
     },
@@ -198,6 +203,15 @@ UPLOADS_DIR = BASE_DIR / "uploads"
 # правки user-docs/ раздел обновит `make up`; писать и смотреть страницы на
 # ходу — `make docs-serve`.
 USER_DOCS_ROOT = Path("/opt/user-docs")
+
+# --- Тестовый стенд (ADR-085) ---
+# На стенде — True (config/settings/stand.py): плашка в шапке, запрет фоновых
+# задач, кроме разрешённых, команда `manage.py stand`.
+STAND = False
+# Какие задачи очереди можно ставить, по имени; None — все. На стенде — только
+# загрузка файлов: остальные ходят во внешние API или работают по расписанию
+# (config/stand.py).
+QUEUE_ALLOWED_TASKS: frozenset[str] | None = None
 
 # В schema.sql первичные ключи — bigserial.
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

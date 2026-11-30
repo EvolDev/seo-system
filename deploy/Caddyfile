@@ -6,6 +6,10 @@
 # SITE_PATH — секретный путь (ADR-081): вся система живёт под /<путь>/, на любой
 # другой адрес — главную, /admin, /wp-admin — Caddy обрывает соединение без
 # ответа, как 444 в nginx. Боты, перебирающие адреса, не находят даже формы входа.
+# Приложение не отвечает (выкладка, перезапуск) — страница «Технические работы»
+# (deploy/maintenance/), она сама вернёт в систему, как только та поднимется.
+# Порт 8443 — тестовый стенд (ADR-085, deploy/stand/): сертификат на IP есть только
+# у этого Caddy, поэтому вход к стенду — здесь. Стенд выключен — обрыв без ответа.
 
 {
 	# HTTP/3 идёт по UDP — этот порт не открыт; без него браузер не пробует
@@ -46,6 +50,18 @@
 	}
 }
 
+# «Технические работы» вместо ошибки 502: Caddy не достучался до приложения.
+# Статус — от ошибки (502/503/504); скрипты узнают страницу по заголовку
+# X-Seo-Maintenance (seo/soft-nav.js) и открывают её целиком.
+(maintenance) {
+	header Retry-After 20
+	header Cache-Control no-store
+	header X-Seo-Maintenance 1
+	root * /srv/maintenance
+	rewrite * /index.html
+	file_server
+}
+
 # https:// — тот же сайт для соединений без имени (браузер по IP-адресу имени не
 # шлёт): без такого блока Caddy не находит правила соединения и рвёт рукопожатие;
 # сертификат для них — адреса системы (default_sni выше).
@@ -61,9 +77,49 @@
 
 	@system path /{$SITE_PATH} /{$SITE_PATH}/*
 	handle @system {
-		reverse_proxy app:8000
+		reverse_proxy web:8000
 	}
 	handle {
+		abort
+	}
+
+	handle_errors 502 503 504 {
+		@system_error path /{$SITE_PATH} /{$SITE_PATH}/*
+		handle @system_error {
+			import maintenance
+		}
+		handle {
+			abort
+		}
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+# Тестовый стенд (ADR-085): https://<адрес>:8443/<путь стенда>/. Путь стенда
+# этот Caddy не знает — стенд отвечает на чужие адреса заголовком X-Seo-Abort
+# (config/stand.py), и соединение обрывается, как у прода. Стенд выключен или
+# перезапускается (stand-app не находится) — тоже обрыв: адрес не светится.
+{$SITE_ADDRESS}:8443, https://:8443 {
+	import tls-{$TLS_MODE:auto}
+
+	encode zstd gzip
+
+	request_body {
+		max_size 100MB
+	}
+
+	reverse_proxy stand-app:8000 {
+		@abort header X-Seo-Abort *
+		handle_response @abort {
+			abort
+		}
+	}
+
+	handle_errors {
 		abort
 	}
 

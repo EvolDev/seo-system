@@ -41,6 +41,11 @@
 выполнилась бы по разу в час. Проснувшись раньше срока, задача сама
 проверит условие и при необходимости снова встанет на паузу.
 
+**Тестовый стенд** (ADR-085). Там можно ставить только задачи из
+`QUEUE_ALLOWED_TASKS`: остальные при постановке в очередь бросают
+`TaskDisabled` (`config/stand.py`), а воркер, если такая всё же пришла,
+пропускает её без строки журнала. Вне стенда список пуст — можно всё.
+
 Задачи обязаны быть идемпотентными: сообщение подтверждается после
 выполнения (`acks_late`), и задачу, прерванную остановкой воркера, Redis
 отдаст снова — она выполнится ещё раз с начала.
@@ -59,6 +64,7 @@ from celery.exceptions import Ignore, Retry
 from celery.result import AsyncResult
 from django.utils import timezone
 
+from config import stand
 from config.logs import mask_secrets, redact
 from config.run_id import bind_run_id, current_run_id, new_run_id
 from config.throttle import Throttle
@@ -126,6 +132,9 @@ class QueueTask(_DjangoTask):
     throttle: Throttle | None = None
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        if not stand.allowed(self.name):
+            logger.warning("задача отключена на стенде — пропущена", extra={"task": self.name})
+            return None
         run_id = str(kwargs.pop(RUN_ID_ARG, None) or current_run_id() or new_run_id())
         self._remember_run_id(run_id)
         with bind_run_id(run_id):
@@ -161,6 +170,7 @@ class QueueTask(_DjangoTask):
 
         Аннотация в кавычках: AsyncResult параметризуется только в стабах.
         """
+        stand.ensure_allowed(self.name)
         return super().apply_async(args, self._with_run_id(args, kwargs), *more, **options)
 
     def apply_async_on_commit(  # type: ignore[override]
@@ -176,6 +186,8 @@ class QueueTask(_DjangoTask):
         закончиться. В стабах celery-types метод возвращает AsyncResult,
         на деле — None.
         """
+        # Отказ — сейчас, а не после фиксации: человек видит его в ответе.
+        stand.ensure_allowed(self.name)
         super().apply_async_on_commit(args, self._with_run_id(args, kwargs), *more, **options)
 
     def delay_on_commit(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]

@@ -1,0 +1,11 @@
+# Тестовый стенд на сервере прода (ADR-085): своего Caddy нет — сертификат на IP
+# только у Caddy прода, он и пускает к стенду на порту 8443 по сети seo_gate
+# (compose.prod.yaml). В этой сети — только Caddy прода и приложение стенда.
+services:
+  caddy:
+    profiles: ["off"]
+
+networks:
+  gate:
+    external: true
+    name: seo_gate

@@ -1,0 +1,52 @@
+/* Тестовый стенд (ADR-085): плашка в шапке и окно «здесь отключено».
+   Подключается только на стенде ({% stand_head %}, config/stand.py). */
+
+/* Плашка — тонкая полоса во всю ширину над шапкой: шапка остаётся как у прода,
+   а стенд не спутать с ним ни в одной расцветке. Стили грузятся только на стенде. */
+body:not(.login) #header { position: relative; padding-top: 34px; }
+.seo-stand-plate {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline;
+  column-gap: 10px; row-gap: 0;
+  padding: 4px 16px; margin: 0;
+  background: #f5b301; color: #2b2100;
+  font-size: 0.8125rem; font-weight: 700; line-height: 1.4; letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+body:not(.login) .seo-stand-plate {
+  position: absolute; top: 0; left: 0; right: 0;
+  flex-wrap: nowrap; white-space: nowrap; overflow: hidden;
+}
+.seo-stand-plate small {
+  font-size: 0.75rem; font-weight: 500; letter-spacing: 0; text-transform: none; opacity: 0.85;
+  overflow: hidden; text-overflow: ellipsis;
+}
+/* Страница входа: шапка — узкая полоса над формой; плашка — первой строкой
+   над названием, во всю её ширину. */
+body.login .seo-stand-plate { order: -1; flex-basis: 100%; border-radius: 6px; margin-bottom: 10px; }
+
+/* Окно — как «Новый анкор» (anchors.css): тот же размер, рамка и тень. */
+.seo-stand-dialog {
+  width: min(460px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--hairline-color, #ddd);
+  border-radius: 14px;
+  background: var(--body-bg, #fff);
+  color: var(--body-fg, #333);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 35%);
+}
+.seo-stand-dialog::backdrop { background: rgb(0 0 0 / 40%); }
+.seo-stand-dialog-body { display: flex; flex-direction: column; gap: 12px; padding: 20px 22px; }
+body.admin-interface .seo-stand-dialog h2 {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0; padding: 0; background: none;
+  color: var(--body-fg, #333);
+  font-size: 1.0625rem; font-weight: 600; text-transform: none; letter-spacing: 0;
+}
+.seo-stand-dialog h2::before {
+  content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: #f5b301;
+}
+.seo-stand-dialog p { margin: 0; font-size: 0.875rem; line-height: 1.5; }
+.seo-stand-dialog-buttons { display: flex; justify-content: flex-end; margin-top: 4px; }
+
+/* Сообщение, по которому окно уже показано, в списке сообщений не повторяем. */
+.messagelist li.seo-stand-off { display: none; }

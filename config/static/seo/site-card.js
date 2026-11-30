@@ -46,7 +46,7 @@
   }
 
   function csrfToken() {
-    var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    var match = document.cookie.match(new RegExp("(?:^|;\\s*)" + ((document.querySelector("meta[name=seo-csrf-cookie]") || {}).content || "csrftoken") + "=([^;]+)"));
     if (match) return decodeURIComponent(match[1]);
     var input = document.querySelector("input[name=csrfmiddlewaretoken]");
     return input ? input.value : "";

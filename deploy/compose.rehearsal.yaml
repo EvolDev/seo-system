@@ -35,6 +35,10 @@ services:
   caddy:
     environment:
       SITE_PATH: ${SITE_PATH:-repetitsiya}
+    # Без порта стенда 8443: его занимает локальный тестовый стенд (ADR-085).
+    ports: !override
+      - "${HTTP_BIND:-80}:80"
+      - "${HTTPS_BIND:-443}:443"
 
 volumes:
   s3data:

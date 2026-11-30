@@ -81,7 +81,7 @@ class TestEnvList:
 
 
 class TestSettingsModule:
-    @pytest.mark.parametrize("name", ["local", "prod"])
+    @pytest.mark.parametrize("name", ["local", "prod", "stand"])
     def test_known_environment(self, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
         monkeypatch.setenv("DJANGO_ENV", name)
         assert settings_module() == f"config.settings.{name}"

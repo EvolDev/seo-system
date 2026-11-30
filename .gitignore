@@ -56,3 +56,6 @@ my_source/
 /deploy/logs/
 /deploy/ops.local.conf
 /.seo-server
+
+# Тестовый стенд: исходники сборки и временные файлы пульта (ADR-085)
+.stand/

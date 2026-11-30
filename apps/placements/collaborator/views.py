@@ -35,6 +35,7 @@ from apps.sites.offers import money
 from apps.sites.site_card import when_text
 from apps.workspace.products import working_product_id
 from config.run_id import bind_run_id, new_run_id
+from config.stand import ensure_allowed
 
 from . import actions
 from .deals import Deal, Money
@@ -88,6 +89,8 @@ def refresh_view(request: HttpRequest) -> JsonResponse:
     """Ставит «Обновить из Collaborator»: {"key"} или {"error"} — без ключа API."""
     if not request.user.has_perm(VIEW):
         return JsonResponse({"error": "Нет прав на просмотр размещений."}, status=403)
+    # На тестовом стенде — окно «здесь отключено», а не «нет ключа» (ADR-085).
+    ensure_allowed(collaborator_refresh.name)
     if not has_key():
         # 200, а не 4xx: это ответ человеку, браузер не пишет его в консоль ошибкой.
         return JsonResponse({"error": str(NoApiKey())})

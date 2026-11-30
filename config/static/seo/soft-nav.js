@@ -258,6 +258,12 @@
   }
 
   async function handle(response, url, method, options, seq) {
+    if (response.status === 503 && response.headers.get("X-Seo-Maintenance")) {
+      // Выкладка новой версии: Caddy отдаёт страницу «Технические работы»
+      // (deploy/maintenance/) — показываем её целиком, она вернёт сама (ADR-085).
+      window.location.reload();
+      return;
+    }
     var type = response.headers.get("Content-Type") || "";
     var disposition = response.headers.get("Content-Disposition") || "";
     if (/attachment/i.test(disposition)) {
@@ -310,7 +316,7 @@
   }
 
   function csrfToken() {
-    var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    var match = document.cookie.match(new RegExp("(?:^|;\\s*)" + ((document.querySelector("meta[name=seo-csrf-cookie]") || {}).content || "csrftoken") + "=([^;]+)"));
     if (match) return decodeURIComponent(match[1]);
     var input = document.querySelector("input[name=csrfmiddlewaretoken]");
     return input ? input.value : "";

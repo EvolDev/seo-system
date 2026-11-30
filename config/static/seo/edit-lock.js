@@ -36,7 +36,7 @@
   var alertItem = null;
 
   function csrfToken() {
-    var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    var match = document.cookie.match(new RegExp("(?:^|;\\s*)" + ((document.querySelector("meta[name=seo-csrf-cookie]") || {}).content || "csrftoken") + "=([^;]+)"));
     return match ? decodeURIComponent(match[1]) : "";
   }
 

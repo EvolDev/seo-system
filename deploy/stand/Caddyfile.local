@@ -1,0 +1,29 @@
+# Вход к тестовому стенду в локальной версии (ADR-085): http://localhost:8443/<путь>/.
+# Без HTTPS: сертификату, который Caddy выпускает сам для localhost, браузеры не
+# доверяют, а Firefox и вовсе не пускает. На сервере стенд — за Caddy прода с
+# настоящим сертификатом (deploy/Caddyfile, порт 8443). Правила те же: чужие адреса
+# и выключенный стенд — обрыв без ответа.
+{
+	servers {
+		protocols h1 h2c
+	}
+}
+
+http://:8443 {
+	encode zstd gzip
+
+	request_body {
+		max_size 100MB
+	}
+
+	reverse_proxy stand-app:8000 {
+		@abort header X-Seo-Abort *
+		handle_response @abort {
+			abort
+		}
+	}
+
+	handle_errors {
+		abort
+	}
+}
