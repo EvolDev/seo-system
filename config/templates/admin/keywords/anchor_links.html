@@ -1,0 +1,33 @@
+{% comment %}
+Ссылки анкора на страницах «Анкоры» и «Безанкоры»: приходят на место таблицы
+(seo/anchors.js), «← Назад» возвращает таблицу. Ждущие первыми, свежие сверху;
+площадка открывает размещение панелью справа. Вид — у самой ссылки; у старых
+ссылок он не записан, показан вид анкора серым.
+{% endcomment %}
+<div class="seo-anchor-links" data-anchor-links-view>
+  <div class="seo-anchor-links-head">
+    <button type="button" class="seo-btn" data-anchor-back>← Назад</button>
+    <h3>«{{ keyword.keyword }}» <span class="seo-sub">{{ where }} · размещено <b class="seo-anchor-placed">{{ placed }}</b> · ждут <b class="seo-anchor-waiting">{{ waiting }}</b></span></h3>
+  </div>
+  {% if rows %}
+  <div class="seo-table-wrap">
+  <table class="seo-anchors-table">
+    <thead><tr><th>Площадка</th><th>Статус</th><th>Вид</th><th>Текст ссылки</th><th>Регион</th><th>Дата</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td><a href="{{ row.url }}" data-panel>{{ row.domain }}</a> {{ row.tools }}</td>
+        <td class="{% if row.waiting %}seo-anchor-waiting{% else %}seo-anchor-placed{% endif %}">{{ row.status }}</td>
+        <td>{% if row.kind_recorded %}{{ row.kind }}{% else %}<span class="seo-sub" title="Ссылка загружена до учёта вида — показан вид анкора">{{ row.kind }}?</span>{% endif %}</td>
+        <td>{{ row.text }}</td>
+        <td>{% if row.region %}{{ row.flag }}{{ row.region }}{% else %}<span class="seo-sub">не определён</span>{% endif %}</td>
+        <td>{{ row.date|date:"d.m.Y"|default:"—" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="seo-sub">Ссылок нет.</p>
+  {% endif %}
+</div>

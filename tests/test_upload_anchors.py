@@ -201,13 +201,13 @@ def test_keyword_on_both_workbook_sheets_is_not_duplicated(convertio: Product) -
         ["CONVERTIO", "https://convertio.co/", 10, None, None, None, 7, None, "Main", "Главная"]
     ]
     upload = _write(_load(convertio, _book(rows)))
-    keyword = Keyword.objects.get(product=convertio, keyword="CONVERTIO")
-    assert (keyword.anchor_type, keyword.share, keyword.volume) == (
+    # Строка листа анкоров с текстом безанкорки — не ключ: один безанкор (ADR-086).
+    keyword = Keyword.objects.get(product=convertio, keyword__iexact="convertio")
+    assert (keyword.anchor_type, keyword.share, keyword.anchor_list_id) == (
         AnchorType.BRANDED,
         D("56.86"),
-        10,
+        None,
     )
-    assert Keyword.objects.filter(product=convertio, keyword__iexact="convertio").count() == 1
     assert service.anchors_plan(upload).nothing
 
 
@@ -282,7 +282,13 @@ def test_mode_is_part_of_same_file_detection(convertio: Product) -> None:
     service.start(different, UploadStatus.CHECKING)
     upload_check.delay(different.pk)
     _write(different)
-    assert Keyword.objects.get(keyword="Convertio").anchor_type == AnchorType.BRANDED
+    # Ключ «Convertio» остаётся ключом списка; безанкор — отдельная запись продукта
+    # на языке (ADR-086).
+    naked = Keyword.objects.get(keyword="Convertio", anchor_list__isnull=True)
+    assert (naked.anchor_type, naked.language) == (AnchorType.BRANDED, "en")
+    assert Keyword.objects.get(keyword="Convertio", anchor_list__isnull=False).anchor_type == (
+        AnchorType.EXACT
+    )
     assert _naked_csv(convertio, data).pk == different.pk
 
 

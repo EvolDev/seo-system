@@ -66,6 +66,8 @@ def test_groups_follow_the_work(admin_client: Client) -> None:
         "Рабочие списки",
         "Продукты",
         "Анкоры",
+        # Безанкоры — по языкам, сразу после «Анкоров» (ADR-086).
+        "Безанкоры",
         "Ссылающиеся домены",
     ]
     assert "Ключи" in _names(menu[3])

@@ -87,7 +87,8 @@ def test_page_shows_sheet_and_shares(
     # Доли: цель правится в таблице, факт посчитан.
     assert 'data-kind="type" data-id="Video" data-field="target"' in page
     assert "Сумма целей" in page and "100%" in page
-    assert "безанкорка" in page.lower() and "56.86" in page
+    # Безанкоры — на своей странице (ADR-086): здесь ссылка на неё.
+    assert "Безанкоры по языкам" in page and "56.86" not in page
     assert "Остальные" in page
     assert "Загрузить файл анкоров" in page
     assert f"?kind=anchors&amp;product={convertio.pk}" in page
@@ -100,9 +101,9 @@ def test_page_filters(
         response = admin_client.get(PAGE, {"product": str(convertio.pk), **params})
         return {row.keyword for row in response.context["cl"].result_list}
 
-    assert rows(kind="naked") == {"Convertio"}
+    assert "Convertio" not in rows(kind="naked")  # безанкоры — на «Безанкорах»
     assert rows(type="Video") == {"mp4 converter", "video converter"}
-    assert rows(links="none") == {"mp4 converter", "video converter", "Convertio"}
+    assert rows(links="none") == {"mp4 converter", "video converter"}
     assert rows(links="placed") == {"convert"}
 
 

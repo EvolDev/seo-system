@@ -44,7 +44,12 @@
       <label for="{{ form.anchor_policy.id_for_label }}">{{ form.anchor_policy.label }}</label> {{ form.anchor_policy }}
       <div class="help">«Полный список» отключит отсутствующие анкоры этого продукта: обычный файл — ключи, файл безанкорки — безанкорные ссылки. Старые размещения сохранят свои анкоры. Найденные в файле неактивные анкоры снова включатся.</div>
     </div>
-    <div class="form-row" data-kinds="anchors">
+    <div class="form-row" data-kinds="anchors" data-anchor-modes="naked">
+      {{ form.anchor_language.errors }}
+      <label for="{{ form.anchor_language.id_for_label }}">{{ form.anchor_language.label }}</label> {{ form.anchor_language }}
+      <div class="help">Безанкоры — продукта, без региона: их ставят с площадки любой страны. Язык строк без колонки «Язык» — этот; колонка «Язык» (de, «Немецкий») важнее.</div>
+    </div>
+    <div class="form-row" data-kinds="anchors" data-anchor-modes="auto">
       {{ form.anchor_country.errors }}
       <label for="id_anchor_country">{{ form.anchor_country.label }}</label>
       <div class="seo-country" data-country-picker data-label="Регион списка анкоров" data-placeholder="США, Бразилия, br…">

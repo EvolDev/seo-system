@@ -41,6 +41,7 @@ from apps.keywords.models import (
 )
 from apps.sites import countries
 from apps.sites.admin import ProductFilter
+from apps.sites.languages import language_name
 from apps.workspace.filters import Remembering, remembered
 from apps.workspace.products import WorkingProductFilter, product_filter, working_product_id
 from apps.workspace.saved_filters import screen_of
@@ -83,6 +84,7 @@ class KeywordAdmin(RecordAdmin):
         "keyword",
         "target_url",
         "anchor_type",
+        "language",
         "page_type",
         "tool",
         "volume",
@@ -145,20 +147,17 @@ class KeywordPositionAdmin(SnapshotAdmin):
 
 
 class KindFilter(admin.SimpleListFilter):
-    """Ключи или безанкорка."""
+    """Был выбор «ключи / безанкорные». Безанкоры ушли на свою страницу (ADR-086),
+    на «Анкорах» — только ключи: фильтр не виден, а старый адрес или набор
+    «Моих фильтров» с `kind` открывается, а не падает."""
 
     title = "вид анкора"
     parameter_name = "kind"
 
     def lookups(self, request: HttpRequest, model_admin: Any) -> list[tuple[str, str]]:
-        return [("keys", "Ключи"), ("naked", "Безанкорные")]
+        return []
 
     def queryset(self, request: HttpRequest, queryset: QuerySet[Any]) -> QuerySet[Any]:
-        naked = [str(kind) for kind in NAKED_TYPES]
-        if self.value() == "keys":
-            return queryset.exclude(anchor_type__in=naked)
-        if self.value() == "naked":
-            return queryset.filter(anchor_type__in=naked)
         return queryset
 
 
@@ -381,7 +380,7 @@ class KeywordCoverageAdmin(RecordAdmin):
         ]
         dates = position_dates(request)
         columns += [_position_column(index, date) for index, date in enumerate(dates)]
-        columns += ["tool", "page_type", "kind_cell"]
+        columns += ["tool", "page_type", "kind_cell", "links_cell"]
         return columns
 
     @admin.display(description="анкор", ordering="keyword")
@@ -419,10 +418,25 @@ class KeywordCoverageAdmin(RecordAdmin):
     def waiting_cell(self, obj: KeywordCoverage) -> SafeString:
         return _count_html(obj.links_waiting, "seo-anchor-waiting")
 
+    @admin.display(description="ссылки")
+    def links_cell(self, obj: KeywordCoverage) -> SafeString | str:
+        """«Где стоят ▸» — ссылки анкора на месте таблицы (seo/anchors.js)."""
+        if not obj.links_placed and not obj.links_waiting:
+            return ""
+        url = reverse("admin:keywords_anchor_links", args=[obj.pk])
+        return format_html(
+            '<button type="button" class="seo-btn seo-btn-small" data-anchor-links="{}"'
+            " data-no-panel>Где стоят ▸</button>",
+            url,
+        )
+
     @admin.display(description="вид", ordering="anchor_type")
     def kind_cell(self, obj: KeywordCoverage) -> SafeString | str:
         if obj.anchor_type in {str(kind) for kind in NAKED_TYPES}:
             label = AnchorType(obj.anchor_type).label
+            # Язык безанкора (ADR-086): «бренд · немецкий».
+            if obj.language:
+                label += f" · {language_name(obj.language)}"
             share = f" · {_pct(obj.share)}" if obj.share is not None else ""
             return format_html('<span class="seo-chip">{}{}</span>', label.lower(), share)
         return ""
@@ -480,6 +494,11 @@ class KeywordCoverageAdmin(RecordAdmin):
                 "new/",
                 view(require_POST(anchor_views.quick_add_view)),
                 name="keywords_anchor_add",
+            ),
+            path(
+                "links/<int:keyword_id>/",
+                view(require_GET(anchor_views.links_view)),
+                name="keywords_anchor_links",
             ),
             path(
                 "match/",
@@ -576,3 +595,7 @@ def _activity_column(request: HttpRequest) -> Any:
     cell.short_description = "Активность"  # type: ignore[attr-defined]
     cell.__name__ = "activity_cell"
     return cell
+
+
+# «Безанкоры» (ADR-086) — своя страница по языкам; модуль берёт фильтры отсюда.
+from apps.keywords import naked_admin  # noqa: E402, F401

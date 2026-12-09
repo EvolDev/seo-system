@@ -15,7 +15,7 @@
 {% block content %}
 {% include "admin/sites/upload/_steps.html" %}
 <p class="seo-lead">
-  Анкоры <b>{{ upload.product.name }}</b>{% if summary.region %} · список {{ region_flag }}<b>{{ summary.region }}</b>{% if summary.new_list and not done %} — новый, заведётся при записи{% endif %}{% endif %} — файл «{{ upload.file_name }}»{% if summary.sheet %}, лист «{{ summary.sheet }}»{% endif %}.
+  {% if summary.naked_only %}Безанкоры <b>{{ upload.product.name }}</b>{% if summary.language %} · без колонки «Язык» — <b>{{ summary.language }}</b>{% endif %}{% else %}Анкоры <b>{{ upload.product.name }}</b>{% if summary.region %} · список {{ region_flag }}<b>{{ summary.region }}</b>{% if summary.new_list and not done %} — новый, заведётся при записи{% endif %}{% endif %}{% endif %} — файл «{{ upload.file_name }}»{% if summary.sheet %}, лист «{{ summary.sheet }}»{% endif %}.
   {% if summary.positions_country %}<span class="seo-sub">Замеры места в Google — по выдаче {{ summary.positions_country }}.</span>{% endif %}
 </p>
 {% if busy %}

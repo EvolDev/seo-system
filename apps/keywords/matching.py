@@ -8,10 +8,14 @@
 Одна функция поиска на всех: форма ссылки, подсказка в панели, обе загрузки
 размещений и привязка ссылок при загрузке анкоров. Ищем в одном списке анкоров —
 регионе размещения (ADR-075): «Convertio» у США и у Бразилии — разные анкоры.
+Плюс безанкоры с языком из других списков (ADR-086): «hier» на немецкую главную
+ставят и на хорватской площадке со списком США.
 
 Правила поиска (`find`):
 1. Полное совпадение текста с анкором — без регистра и лишних пробелов. Так
-   находится и безанкорка («Convertio», «https://convertio.co/»).
+   находится и безанкорка («Convertio», «https://convertio.co/»). Совпало
+   несколько («Convertio» на разных языках) — сначала тот, что ведёт на адрес
+   ссылки, потом анкор своего списка, потом заведённый раньше.
 2. Иначе — ключ внутри фразы целыми словами: «convert» не находится ни в
    «Convertio», ни в «converter». Безанкорку внутри фразы не ищем: «here» в
    длинной фразе не делает ссылку безанкорной. Формы слов («converters»,
@@ -33,7 +37,10 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from django.db.models import Q
+
 from apps.keywords.models import NAKED_TYPES, AnchorList, AnchorType, Keyword
+from apps.sites.languages import country_language
 
 NAKED = frozenset(str(kind) for kind in NAKED_TYPES)
 # Слово — буквы и цифры подряд; апостроф и точка его разрывают:
@@ -49,6 +56,8 @@ class Candidate:
     keyword: str
     target_url: str
     anchor_type: str | None
+    # Ключ списка размещения или безанкор на языке его страны; иначе — False.
+    own: bool = True
 
     @property
     def is_naked(self) -> bool:
@@ -83,17 +92,30 @@ def same_url(first: str, second: str) -> bool:
 
 
 def candidates(product_id: int, anchor_list_id: int | None = None) -> list[Candidate]:
-    """Активные анкоры списка — для новых привязок; список не задан — основной."""
-    if anchor_list_id is None:
-        main = AnchorList.main_of(product_id)
-        anchor_list_id = main.pk if main is not None else 0
-    return [
-        Candidate(pk, text, url, kind)
-        for pk, text, url, kind in Keyword.objects.filter(
-            product_id=product_id, anchor_list_id=anchor_list_id, is_active=True
-        )
+    """Активные анкоры для новых привязок: ключи списка (не задан — основной) и
+    безанкоры продукта (ADR-086). «Свой» безанкор — на языке страны списка."""
+    anchor_list = (
+        AnchorList.objects.filter(product_id=product_id, pk=anchor_list_id).first()
+        if anchor_list_id is not None
+        else AnchorList.main_of(product_id)
+    )
+    list_id = anchor_list.pk if anchor_list is not None else 0
+    own_language = country_language(anchor_list.country) if anchor_list is not None else None
+    rows = (
+        Keyword.objects.filter(product_id=product_id, is_active=True)
+        .filter(Q(anchor_list_id=list_id) | Q(anchor_list__isnull=True))
         .order_by("pk")
-        .values_list("pk", "keyword", "target_url", "anchor_type")
+        .values_list("pk", "keyword", "target_url", "anchor_type", "anchor_list_id", "language")
+    )
+    return [
+        Candidate(
+            pk,
+            text,
+            url,
+            kind,
+            own=key_list == list_id if key_list is not None else language == own_language,
+        )
+        for pk, text, url, kind, key_list, language in rows
     ]
 
 
@@ -103,9 +125,13 @@ def find(text: str, pool: Iterable[Candidate], *, url: str | None = None) -> Mat
     wanted = normalize(text)
     if not wanted:
         return Match(None)
-    exact = sorted((c for c in everything if normalize(c.keyword) == wanted), key=lambda c: c.id)
+    exact = sorted(
+        (c for c in everything if normalize(c.keyword) == wanted),
+        key=lambda c: (bool(url) and not same_url(c.target_url, url or ""), not c.own, c.id),
+    )
     if exact:
-        return Match(exact[0], tuple(exact), exact=True)
+        # Тот же текст на разных языках — один выбор, а не ряд одинаковых «Convertio».
+        return Match(exact[0], (exact[0],), exact=True)
     phrase = words(text)
     found = [c for c in everything if not c.is_naked and _contains(phrase, c.words)]
     if url:
@@ -154,6 +180,26 @@ def kind(text: str, keyword: str, keyword_type: str | None) -> AnchorType | None
     if not key or not _contains(words(text), key):
         return None
     return own if own in NAKED_TYPES else AnchorType.DILUTED
+
+
+def naked_type(text: str, product_name: str, domain: str) -> AnchorType:
+    """Безанкор по тексту: адрес, бренд (есть название продукта) или нейтральное слово.
+
+    Адрес — ссылка целиком, домен продукта или домен с разделом языка
+    («convertio.co/de/»); «Convertio's tool» — бренд; «hier», «click here» — слово.
+    """
+    cleaned = text.strip().casefold()
+    domain = domain.casefold()
+    bare = cleaned.rstrip("/")
+    if (
+        cleaned.startswith(("http://", "https://", "www."))
+        or bare == domain
+        or (bare.startswith(domain + "/") and " " not in bare)
+    ):
+        return AnchorType.URL
+    if product_name.casefold() in cleaned or domain in cleaned:
+        return AnchorType.BRANDED
+    return AnchorType.GENERIC
 
 
 def _contains(phrase: Sequence[str], key: Sequence[str]) -> bool:

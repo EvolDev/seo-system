@@ -177,7 +177,16 @@
     function sync() {
       var checked = form.querySelector("input[name=kind]:checked");
       var kind = checked ? checked.value : "price_list";
-      rows.forEach(function (row) { row.hidden = !inKinds(row, "data-kinds", kind); });
+      // У файла анкоров регион или язык — по составу: безанкорка — продукта, без региона.
+      var mode = form.querySelector("[name=anchor_mode]");
+      var modeValue = (mode && mode.value) || "auto";
+      rows.forEach(function (row) {
+        var hide = !inKinds(row, "data-kinds", kind);
+        if (!hide && row.hasAttribute("data-anchor-modes")) {
+          hide = !inKinds(row, "data-anchor-modes", modeValue);
+        }
+        row.hidden = hide;
+      });
       swaps.forEach(function (swap) { swap.node.textContent = swap.labels[kind] || swap.plain; });
       // Шагов у типов файла разное число: у выгрузок Ahrefs колонок и разбора нет.
       document.querySelectorAll("[data-steps-for]").forEach(function (steps) {
@@ -189,7 +198,7 @@
     if (window.seoCountryPicker) {
       form.querySelectorAll("[data-country-picker]").forEach(window.seoCountryPicker);
     }
-    form.querySelectorAll("input[name=kind]").forEach(function (input) {
+    form.querySelectorAll("input[name=kind], [name=anchor_mode]").forEach(function (input) {
       input.addEventListener("change", sync);
     });
     sync();

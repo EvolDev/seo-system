@@ -102,6 +102,7 @@ nav:
       - reference/backups.md
       - reference/sellers-prices-notes.md
       - reference/anchors.md
+      - reference/naked-anchors.md
   - Как это устроено:
       - explanation/index.md
       - explanation/site-evaluation.md

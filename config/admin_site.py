@@ -56,6 +56,7 @@ MENU: list[tuple[str, str, list[tuple[str, str]]]] = [
             ("sites", "sitelist"),
             ("sites", "product"),
             ("keywords", "keywordcoverage"),
+            ("keywords", "nakedcoverage"),
             ("sites", "productrefdomain"),
         ],
     ),

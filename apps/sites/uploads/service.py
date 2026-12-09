@@ -86,6 +86,7 @@ def create_upload(
     employee: User | None = None,
     anchor_mode: anchors.Mode = anchors.Mode.AUTO,
     anchor_policy: anchors.Policy = anchors.Policy.MERGE,
+    anchor_language: str | None = None,
     author: Any = None,
 ) -> Created:
     """Сохраняет файл и читает его колонки. Тот же файл с той же датой — прежняя загрузка.
@@ -129,6 +130,8 @@ def create_upload(
             )
         else:
             done = done.filter(mapping__contains={anchors.POLICY_KEY: anchor_policy.value})
+        if anchor_language:
+            done = done.filter(mapping__contains={anchors.LANGUAGE_KEY: anchor_language})
     previous = done.first()
     if previous is not None and kind == UploadKind.ANCHORS:
         # Тот же файл может снова включить анкор, выключенный после прошлой загрузки.
@@ -151,7 +154,11 @@ def create_upload(
         file_path=str(relative),
         file_sha256=sha,
         author=author,
-        mapping={anchors.MODE_KEY: anchor_mode.value, anchors.POLICY_KEY: anchor_policy.value}
+        mapping={
+            anchors.MODE_KEY: anchor_mode.value,
+            anchors.POLICY_KEY: anchor_policy.value,
+            **({anchors.LANGUAGE_KEY: anchor_language} if anchor_language else {}),
+        }
         if kind == UploadKind.ANCHORS
         else None,
     )
@@ -229,6 +236,7 @@ def prepare(upload: Upload, *, header_row: int | None = None) -> None:
         upload.mapping = {key: guess.field.value for key, guess in marks.items()} | {
             anchors.MODE_KEY: selected_mode.value,
             anchors.POLICY_KEY: selected_policy.value,
+            **anchors.language_entry(upload.mapping),
         }
         upload.currency = None
     elif upload.kind == UploadKind.PLACEMENTS:
@@ -360,6 +368,7 @@ def confirm_mapping(upload: Upload, mapping: Mapping[str, str], currency: str) -
             anchors.POLICY_KEY: anchors.policy(
                 mapping if anchors.POLICY_KEY in mapping else upload.mapping
             ).value,
+            **anchors.language_entry(upload.mapping),
         }
         upload.columns = [
             column
@@ -805,8 +814,10 @@ def anchors_plan(upload: Upload) -> anchors.AnchorPlan:
         table,
         mapping,
         parsed,
+        # Доля или язык безанкора в разметке — строки безанкорные (ADR-086).
         as_naked=anchors.mode(upload.mapping) == anchors.Mode.NAKED
-        or anchors.AField.SHARE in mapping.values(),
+        or anchors.AField.SHARE in mapping.values()
+        or anchors.AField.LANGUAGE in mapping.values(),
     )
     anchors.read_shares(file_path(upload), parsed, region)
     try:
@@ -815,6 +826,7 @@ def anchors_plan(upload: Upload) -> anchors.AnchorPlan:
             product,
             sync=anchors.policy(upload.mapping) == anchors.Policy.SYNC,
             region=region,
+            language=anchors.chosen_language(upload.mapping),
         )
     except ValueError as error:
         raise FileError(str(error)) from error

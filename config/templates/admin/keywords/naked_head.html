@@ -1,0 +1,57 @@
+{% load l10n %}
+{% comment %}
+Шапка «Безанкоров» (ADR-086): контекст page — naked_views.page_context. Язык —
+выбор без перезагрузки (seo/country-picker.js, data-navigate), как регион в
+«Анкорах». «Все языки» — сводка по языкам: строка открывает язык. На языке —
+итоги; доли правятся в таблице (seo/anchors.js, data-share). Ссылки безанкора
+приходят в [data-anchor-links-pane] на место списка.
+{% endcomment %}
+<section class="seo-anchors" data-anchors-page data-naked-page data-share-url="{{ page.share_url }}" data-product="{{ page.product.pk|unlocalize }}">
+  <div class="seo-anchors-top">
+    <div class="seo-anchors-region">
+      <span class="seo-anchors-region-label">Язык</span>
+      <div class="seo-country seo-anchors-region-picker" data-country-picker data-navigate data-auto data-label="Язык безанкоров" data-placeholder="Немецкий, Французский…">
+        <select>
+          {% for item in page.choices %}<option value="{{ item.url }}"{% if item.code == page.language %} selected{% endif %}>{{ item.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="seo-anchors-actions">
+      {% if page.can_add %}<button type="button" class="seo-btn seo-btn-primary" data-anchor-new data-product="{{ page.product.pk|unlocalize }}">＋ Новый безанкор</button>{% endif %}
+      <a class="seo-btn" href="{{ page.upload_url }}">Загрузить файл безанкоров</a>
+      <a class="seo-btn" href="{{ page.inactive_url }}">Неактивные ({{ page.inactive_count }})</a>
+      <a class="seo-btn" href="{{ page.anchors_url }}">Анкоры по странам</a>
+    </div>
+  </div>
+
+  <p class="seo-sub">Безанкор — бренд, адрес или нейтральное слово на языке сайта: немецкий «hier» ведёт на немецкую версию и ставится с площадки любого региона. Размещено и ждут — по всем размещениям продукта.</p>
+  <dl class="seo-anchors-tiles">
+    <div><dt>Безанкоров</dt><dd>{{ page.anchors }}</dd></div>
+    <div><dt>Размещено</dt><dd class="seo-anchor-placed">{{ page.placed }}</dd></div>
+    <div><dt>Ждут</dt><dd class="seo-anchor-waiting">{{ page.waiting }}</dd></div>
+    {% if not page.all and page.share_sum %}<div title="Цели долей внутри безанкорки языка"><dt>Сумма целей</dt><dd{% if not page.share_sum_ok %} class="seo-anchors-warn"{% endif %}>{{ page.share_sum }}</dd></div>{% endif %}
+  </dl>
+
+  {% if page.all %}
+  <details class="seo-anchors-block" open>
+    <summary><h3>По языкам</h3><span class="seo-sub">щелчок по строке — безанкоры языка</span></summary>
+    {% if page.rows %}
+    <div class="seo-table-wrap seo-anchors-scroll" data-anchor-languages>
+    <table class="seo-anchors-table">
+      <thead><tr><th>Язык</th><th class="seo-num-col">Безанкоров</th><th class="seo-num-col">Размещено</th><th class="seo-num-col">Ждут</th><th class="seo-num-col">Доля</th></tr></thead>
+      <tbody>
+      {% for row in page.rows %}
+        <tr class="seo-row-link" data-href="{{ row.url }}"><td><a href="{{ row.url }}">{{ row.name }}</a></td><td class="seo-num-col">{{ row.anchors|default:"—" }}</td><td class="seo-num-col seo-anchor-placed">{{ row.placed|default:"—" }}</td><td class="seo-num-col seo-anchor-waiting">{{ row.waiting|default:"—" }}</td><td class="seo-num-col">{{ row.fact }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p class="seo-sub">Безанкоров нет — загрузите файл безанкоров или добавьте окном «＋ Новый безанкор».</p>
+    {% endif %}
+  </details>
+  {% endif %}
+  <div class="seo-anchor-links-pane" data-anchor-links-pane hidden></div>
+  {% include "admin/keywords/anchor_dialog.html" with dialog=page.dialog product=page.product %}
+</section>

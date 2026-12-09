@@ -46,7 +46,8 @@ from apps.placements.models import (
     PlacementLink,
     PlacementStatus,
 )
-from apps.sites.models import Site, SiteOffer, SitePrice
+from apps.sites.languages import language_name
+from apps.sites.models import Product, Site, SiteOffer, SitePrice
 from apps.sites.offers import CURRENCIES, money
 from config.forms import ChoiceButtons, DayField, DayFieldsForm, DayInput, MoneyField
 
@@ -443,7 +444,8 @@ class AnchorSelect(forms.Select):
     """Выбор анкора: обычный <select>, seo/anchors.js превращает его в поле с поиском.
 
     У каждого варианта — продукт, адрес и тип страницы: поле показывает
-    анкоры продукта размещения и подставляет адрес в «Куда ведёт». `legacy` —
+    анкоры продукта размещения и подставляет адрес в «Куда ведёт». У безанкора —
+    язык: при виде «Без анкора» поле показывает безанкоры выбранного языка. `legacy` —
     текст старой ссылки без анкора из списка: остаётся выбранным, пока не
     выберут анкор.
     """
@@ -469,10 +471,16 @@ class AnchorSelect(forms.Select):
             option["attrs"].update(
                 {
                     "data-product": str(keyword.product_id),
-                    "data-list": str(keyword.anchor_list_id),
+                    # У безанкора списка нет — он из любого региона (ADR-086).
+                    "data-list": str(keyword.anchor_list_id or ""),
                     "data-url": keyword.target_url,
                     "data-type": keyword.page_type or "",
                     "data-naked": "1" if keyword.anchor_type in NAKED_TYPES else "",
+                    # Поле «Язык» фильтрует безанкоры по языку.
+                    "data-language": keyword.language or "",
+                    "data-language-name": language_name(keyword.language)
+                    if keyword.language
+                    else "",
                 }
             )
         elif value == "" and self.legacy:
@@ -481,14 +489,50 @@ class AnchorSelect(forms.Select):
         return option
 
 
+# «Вид ссылки» в форме (ADR-086): три пункта вместо пяти видов. Разбавленный
+# определяет «по тексту», подвид безанкора — выбранный безанкор.
+KIND_AUTO = ""
+KIND_EXACT = "exact"
+KIND_NAKED = "naked"
+KIND_CHOICES = [
+    (KIND_AUTO, "По тексту"),
+    (KIND_EXACT, "Прямой"),
+    (KIND_NAKED, "Без анкора"),
+]
+
+
+def naked_languages(current: str | None = None) -> list[tuple[str, str]]:
+    """Языки безанкоров для выбора: английский первым, остальные по названию."""
+    codes = {
+        code
+        for code in Keyword.objects.filter(
+            is_active=True, anchor_list__isnull=True, language__isnull=False
+        )
+        .values_list("language", flat=True)
+        .distinct()
+        if code
+    }
+    return language_choices(codes, current)
+
+
+def language_choices(codes: set[str], current: str | None = None) -> list[tuple[str, str]]:
+    """Коды языков → варианты выбора; язык анкора ссылки — даже если он выключен."""
+    if current:
+        codes = codes | {current}
+    ordered = sorted(codes, key=lambda code: (code != "en", language_name(code)))
+    return [(code, language_name(code)) for code in ordered]
+
+
 class PlacementLinkForm(forms.ModelForm):  # type: ignore[type-arg]
-    """Ссылка размещения: ключ, текст на сайте, вид ссылки и куда ведёт (ADR-069).
+    """Ссылка размещения: вид ссылки, ключ, текст на сайте и куда ведёт (ADR-069).
 
     Текст пустой — берётся текст анкора, ссылка прямая. Свой текст с ключом
     внутри («Convertio's mp4 to mp3 converter») — разбавленная; ключ не выбран —
     подставляется найденный во фразе (`apps.keywords.matching`). Вид «по
-    тексту» определяет система; ключа во фразе нет — вид выбирает человек.
-    Текст и адрес сохранённой ссылки форма сама не меняет.
+    тексту» определяет система; выбранного ключа во фразе нет — разбавленная.
+    «Без анкора» (ADR-086) — язык, затем безанкор этого языка: подвид (бренд,
+    адрес, слово) и адрес берутся из безанкора. Текст и адрес сохранённой
+    ссылки форма сама не меняет.
     """
 
     keyword = forms.ModelChoiceField(
@@ -508,9 +552,18 @@ class PlacementLinkForm(forms.ModelForm):  # type: ignore[type-arg]
     kind = forms.ChoiceField(
         label="Вид ссылки",
         required=False,
-        choices=[("", "По тексту"), *AnchorType.choices],
+        choices=KIND_CHOICES,
         widget=forms.Select(attrs={"data-anchor-kind": ""}),
-        help_text="«По тексту» — определит система. Ключа во фразе нет — выберите сами.",
+        help_text="«По тексту» — прямой или разбавленный определит система."
+        " «Без анкора» — выберите язык, затем безанкор.",
+    )
+    # Не поле ссылки: по нему поле «Анкор» показывает безанкоры языка (seo/anchors.js).
+    language = forms.ChoiceField(
+        label="Язык",
+        required=False,
+        choices=[("", "—")],
+        widget=forms.Select(attrs={"data-anchor-language": ""}),
+        help_text="Язык сайта, куда ведёт безанкор: адрес подставится сам.",
     )
     target_url = forms.CharField(
         label="Куда ведёт",
@@ -529,6 +582,7 @@ class PlacementLinkForm(forms.ModelForm):  # type: ignore[type-arg]
         *args: Any,
         product_id: int | None = None,
         placement: Placement | None = None,
+        languages: set[str] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -551,23 +605,40 @@ class PlacementLinkForm(forms.ModelForm):  # type: ignore[type-arg]
                 "target_url",
                 "page_type",
                 "anchor_type",
+                "language",
             )
             .order_by("product_id", "anchor_list_id", "keyword")
         )
         field.widget.attrs["data-match-url"] = reverse("admin:keywords_anchor_match")
         link = self.instance
-        if link.pk is not None and link.anchor:
-            self.fields["text"].initial = link.anchor
-            # Записанный вид показываем, только если он не тот, что дал бы текст:
-            # иначе «по тексту», и правка текста пересчитает вид.
-            keyword = link.keyword if current else None
+        keyword = link.keyword if current else None
+        language = keyword.language if keyword is not None and keyword.is_naked else None
+        language_field = self.fields["language"]
+        assert isinstance(language_field, forms.ChoiceField)
+        # Языки — один запрос на набор ссылок (`languages` от набора), иначе свой.
+        language_field.choices = [
+            ("", "—"),
+            *(
+                language_choices(languages, language)
+                if languages is not None
+                else naked_languages(language)
+            ),
+        ]
+        language_field.initial = language or ""
+        if (keyword is not None and keyword.is_naked) or link.anchor_type in NAKED_TYPES:
+            self.fields["kind"].initial = KIND_NAKED
+        elif link.pk is not None and link.anchor and link.anchor_type == AnchorType.EXACT:
+            # «Прямой» показываем, только если текст дал бы другой вид: иначе
+            # «по тексту», и правка текста пересчитает вид.
             auto = (
                 matching.kind(link.anchor, keyword.keyword, keyword.anchor_type)
                 if keyword is not None
                 else None
             )
-            if link.anchor_type and link.anchor_type != auto:
-                self.fields["kind"].initial = link.anchor_type
+            if auto != AnchorType.EXACT:
+                self.fields["kind"].initial = KIND_EXACT
+        if link.pk is not None and link.anchor:
+            self.fields["text"].initial = link.anchor
         if link.pk is not None and current is None and link.anchor:
             widget = field.widget
             assert isinstance(widget, AnchorSelect)
@@ -592,6 +663,8 @@ class PlacementLinkForm(forms.ModelForm):  # type: ignore[type-arg]
             keyword is not None
             and anchor_list is not None
             and changed
+            # Безанкор — без списка, его ставят из любого региона (ADR-086).
+            and keyword.anchor_list_id is not None
             and keyword.anchor_list_id != anchor_list.pk
         ):
             # Старая ссылка с анкором другого списка остаётся как была — история.
@@ -621,10 +694,12 @@ class PlacementLinkForm(forms.ModelForm):  # type: ignore[type-arg]
                 self.instance.keyword = keyword
         if keyword is not None:
             text = text or keyword.keyword
-            kind = chosen or matching.kind(text, keyword.keyword, keyword.anchor_type)
+            kind = self._kind(chosen, text, keyword, changed)
             if kind is None:
                 self.add_error(
-                    "kind", f"Ключа «{keyword.keyword}» во фразе нет — выберите вид ссылки."
+                    "keyword",
+                    f"«{keyword.keyword}» — не безанкор: для «Без анкора» выберите язык,"
+                    " затем безанкор, или смените вид ссылки.",
                 )
             self.instance.anchor = text
             self.instance.anchor_type = kind
@@ -633,11 +708,11 @@ class PlacementLinkForm(forms.ModelForm):  # type: ignore[type-arg]
         elif text and (self.instance.pk is None or typed):
             # Фраза без ключа из списка: ссылка сохраняется как есть, в долях —
             # отдельной строкой «без анкора из списка».
+            self.instance.anchor_type = self._free_kind(chosen, text)
             self.instance.anchor = text
-            self.instance.anchor_type = chosen
         elif self.instance.pk is not None and self.instance.anchor:
             if chosen:
-                self.instance.anchor_type = chosen
+                self.instance.anchor_type = self._free_kind(chosen, self.instance.anchor)
         else:
             if url:
                 self.add_error("keyword", "Выберите анкор или впишите текст ссылки.")
@@ -648,6 +723,44 @@ class PlacementLinkForm(forms.ModelForm):  # type: ignore[type-arg]
             self.add_error("target_url", "Впишите, куда ведёт ссылка.")
         data["target_url"] = url
         return data
+
+    def _kind(
+        self, chosen: str | None, text: str, keyword: Keyword, changed: bool
+    ) -> AnchorType | None:
+        """Вид ссылки с ключом; None — «Без анкора», а выбран не безанкор."""
+        if chosen == KIND_NAKED:
+            if keyword.is_naked:
+                return AnchorType(keyword.anchor_type)
+            # Старая ссылка, где вид «бренд» выбрали у ключа вручную, — как была.
+            before = self.instance.anchor_type
+            if not changed and before in NAKED_TYPES:
+                return AnchorType(before)
+            return None
+        if chosen == KIND_EXACT:
+            return AnchorType.EXACT
+        found = matching.kind(text, keyword.keyword, keyword.anchor_type)
+        if found is not None:
+            return found
+        # Ключа во фразе нет, а выбрал его человек («converting MP4 into MP3»):
+        # фраза вокруг ключа — разбавленная, безанкор — своего подвида.
+        if keyword.is_naked:
+            return AnchorType(keyword.anchor_type)
+        return AnchorType.DILUTED
+
+    def _free_kind(self, chosen: str | None, text: str) -> AnchorType | None:
+        """Вид фразы без анкора из списка: безанкор — подвид по тексту; не выбран — пусто."""
+        if chosen == KIND_EXACT:
+            return AnchorType.EXACT
+        if chosen == KIND_NAKED:
+            before = self.instance.anchor_type
+            if before in NAKED_TYPES and text == self.instance.anchor:
+                return AnchorType(before)
+            product_id = self._product_id()
+            product = Product.objects.filter(pk=product_id).first() if product_id else None
+            if product is None:
+                return AnchorType.GENERIC
+            return matching.naked_type(text, product.name, product.domain)
+        return None
 
     def _anchor_list(self) -> AnchorList | None:
         """Список анкоров размещения — выбранный в блоке над ссылками (ADR-075)."""
@@ -673,12 +786,18 @@ class PlacementLinkForm(forms.ModelForm):  # type: ignore[type-arg]
 class PlacementLinkFormSet(BaseInlineFormSet):  # type: ignore[type-arg]
     """Ссылки статьи: номер новой ссылки — следующий за последним у размещения."""
 
+    # Языки безанкоров — один раз на набор, а не запросом на каждую ссылку.
+    _languages: set[str]
+
     def get_form_kwargs(self, index: int | None) -> dict[str, Any]:
         # Продукт и размещение — для поиска ключа во фразе и проверки анкора и его списка.
+        if not hasattr(self, "_languages"):
+            self._languages = {code for code, _ in naked_languages()}
         return {
             **super().get_form_kwargs(index),
             "product_id": self.instance.product_id,
             "placement": self.instance,
+            "languages": self._languages,
         }
 
     def save_new(self, form: forms.ModelForm, commit: bool = True) -> Any:  # type: ignore[type-arg]

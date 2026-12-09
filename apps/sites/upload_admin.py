@@ -27,9 +27,10 @@ from django.utils.html import format_html
 from django.utils.safestring import SafeString
 from django.views.decorators.http import require_GET, require_POST
 
-from apps.keywords.models import DEFAULT_REGION, AnchorList
+from apps.keywords.models import DEFAULT_LANGUAGE, DEFAULT_REGION, AnchorList
 from apps.sites import countries
 from apps.sites.display import delta_html, price_html, seller_mark, writing_html
+from apps.sites.languages import LANGUAGE_NAMES
 from apps.sites.models import (
     UPLOADS_FOR_PRODUCT,
     Product,
@@ -114,6 +115,14 @@ class UploadForm(forms.Form):
         initial=DEFAULT_REGION,
         required=False,
     )
+    # У файла безанкорки — язык строк без колонки «Язык» (ADR-086): региона у
+    # безанкоров нет.
+    anchor_language = forms.ChoiceField(
+        label="Язык безанкоров",
+        choices=anchors.upload_language_choices,
+        initial=DEFAULT_LANGUAGE,
+        required=False,
+    )
     # Только у выгрузки Ahrefs: в файле страны нет, её выбирают так же, как в Ahrefs (ADR-045).
     country = forms.ChoiceField(
         label="Страна выгрузки",
@@ -162,6 +171,11 @@ class UploadForm(forms.Form):
         if kind == UploadKind.ANCHORS:
             # Страна загрузки анкоров — регион списка; без выбора — США, как анкоры до регионов.
             data["country"] = data.get("anchor_country") or DEFAULT_REGION
+            data["anchor_language"] = (
+                data.get("anchor_language") or DEFAULT_LANGUAGE
+                if data["anchor_mode"] == anchors.Mode.NAKED
+                else None
+            )
         elif kind != UploadKind.AHREFS_BATCH:
             data["country"] = ""
         if kind in (UploadKind.AHREFS_BATCH, UploadKind.REF_DOMAINS, UploadKind.ANCHORS):
@@ -453,6 +467,7 @@ class UploadAdmin(RecordAdmin):
                 employee=employee,
                 anchor_mode=data["anchor_mode"],
                 anchor_policy=data["anchor_policy"],
+                anchor_language=data.get("anchor_language"),
                 author=request.user,
             )
             upload = created.upload
@@ -1081,6 +1096,11 @@ def _last_choice(request: HttpRequest) -> dict[str, Any]:
         # Со страницы «Анкоры» — регион открытого там списка (ADR-075).
         if countries.is_known(request.GET.get("anchor_country") or ""):
             initial["anchor_country"] = request.GET["anchor_country"].lower()
+        # Со страницы «Безанкоры» — файл безанкорки на открытом там языке (ADR-086).
+        if request.GET.get("anchor_mode") == anchors.Mode.NAKED:
+            initial["anchor_mode"] = anchors.Mode.NAKED.value
+            if request.GET.get("anchor_language") in LANGUAGE_NAMES:
+                initial["anchor_language"] = request.GET["anchor_language"]
         return initial
     last = (
         Upload.objects.filter(author_id=request.user.pk)

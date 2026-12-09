@@ -22,6 +22,11 @@
 региона. В книге с листами анкоров нескольких регионов («…EN», «…BR») берётся
 лист с пометкой региона в названии. Цели долей и страны — общие для продукта;
 лист безанкорки без пометки региона — основного списка (США).
+
+Безанкор знает свой язык (ADR-086): колонка «Язык» (de, «Немецкий») у
+безанкорки — «Convertio» на немецком и на французском становятся разными
+безанкорами; без колонки — язык страны региона (США — английский). Тот же
+текст на другом языке — новый безанкор, а не правка прежнего.
 """
 
 import datetime as dt
@@ -33,6 +38,7 @@ from enum import StrEnum
 from functools import cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from django.db import transaction
 from django.db.models import Q
@@ -41,8 +47,8 @@ from django_countries import countries as country_names
 
 from apps.keywords import matching
 from apps.keywords.models import (
+    DEFAULT_LANGUAGE,
     DEFAULT_REGION,
-    NAKED_TYPES,
     AnchorList,
     AnchorType,
     CountryShare,
@@ -52,7 +58,8 @@ from apps.keywords.models import (
 )
 from apps.placements.models import PlacementLink
 from apps.sites import countries
-from apps.sites.languages import country_language
+from apps.sites.importing.languages import language_code
+from apps.sites.languages import LANGUAGE_NAMES, country_language, language_name
 from apps.sites.models import MetricSource, Product, Upload, UploadKind, UploadStatus
 from apps.sites.uploads.columns import Confidence
 from apps.sites.uploads.files import (
@@ -77,6 +84,9 @@ PCT = Decimal("0.01")
 # Параметр разбора хранится рядом с разметкой; это не колонка файла.
 MODE_KEY = "__anchor_mode"
 POLICY_KEY = "__anchor_policy"
+# Язык безанкорки без колонки «Язык» — выбран при загрузке (ADR-086).
+LANGUAGE_KEY = "__anchor_language"
+_SERVICE_KEYS = (MODE_KEY, POLICY_KEY, LANGUAGE_KEY)
 
 
 class Policy(StrEnum):
@@ -109,10 +119,27 @@ def mode(mapping: Mapping[str, str] | None) -> Mode:
     return Mode((mapping or {}).get(MODE_KEY, Mode.AUTO))
 
 
+def chosen_language(mapping: Mapping[str, str] | None) -> str | None:
+    """Язык безанкорки, выбранный при загрузке; не выбирали — None (язык региона)."""
+    return (mapping or {}).get(LANGUAGE_KEY) or None
+
+
+def language_entry(mapping: Mapping[str, str] | None) -> dict[str, str]:
+    """Выбранный язык — чтобы новая разметка колонок его не потеряла."""
+    language = chosen_language(mapping)
+    return {LANGUAGE_KEY: language} if language else {}
+
+
+def upload_language_choices() -> list[tuple[str, str]]:
+    """Языки для выбора в загрузке безанкорки: английский первым, дальше по названию."""
+    ordered = sorted(
+        LANGUAGE_NAMES, key=lambda code: (code != DEFAULT_LANGUAGE, LANGUAGE_NAMES[code])
+    )
+    return [(code, LANGUAGE_NAMES[code]) for code in ordered]
+
+
 def column_mapping(mapping: Mapping[str, str]) -> dict[str, "AField"]:
-    return {
-        key: AField(value) for key, value in mapping.items() if key not in (MODE_KEY, POLICY_KEY)
-    }
+    return {key: AField(value) for key, value in mapping.items() if key not in _SERVICE_KEYS}
 
 
 class AField(StrEnum):
@@ -125,6 +152,7 @@ class AField(StrEnum):
     TOOL = "tool"
     PAGE_TYPE = "page_type"
     SHARE = "share"
+    LANGUAGE = "language"
     POSITION = "position"
     SKIP = "skip"
 
@@ -141,6 +169,7 @@ FIELD_LABELS: dict[AField, str] = {
     AField.TOOL: "Раздел сайта (Tool)",
     AField.PAGE_TYPE: "Тип страницы (Type)",
     AField.SHARE: "Доля внутри безанкорки, %",
+    AField.LANGUAGE: "Язык безанкора (de, «Немецкий»)",
     AField.POSITION: "Позиция на дату из заголовка («Pos 22.09.26»)",
     AField.SKIP: "Не загружать",
 }
@@ -164,7 +193,9 @@ _EXACT: dict[str, AField] = {
     **dict.fromkeys(("tool", "раздел", "раздел сайта", "категория"), AField.TOOL),
     **dict.fromkeys(("type", "тип", "тип страницы", "page type"), AField.PAGE_TYPE),
     **dict.fromkeys(("%", "share", "share %", "доля", "доля, %", "доля %"), AField.SHARE),
+    **dict.fromkeys(("язык", "language", "lang", "язык безанкора"), AField.LANGUAGE),
 }
+_LANGUAGE_HEADERS = ("язык", "language", "lang")
 # Placed и Waiting в таблице — формулы; система считает их сама.
 _COUNTED = frozenset(
     ("links placed", "links waiting", "placed", "waiting", "размещено", "ждут", "в ожидании")
@@ -429,6 +460,7 @@ class AnchorRow:
     tool: str | None
     page_type: str | None
     positions: tuple[tuple[dt.date, int | None], ...]
+    language: str | None = None  # язык безанкора из файла (ADR-086)
 
 
 @dataclass(frozen=True)
@@ -445,6 +477,7 @@ class NakedRow:
     text: str
     url: str
     share: Decimal | None
+    language: str | None = None  # из колонки «Язык»; пусто — язык региона (ADR-086)
 
 
 @dataclass(frozen=True)
@@ -485,8 +518,9 @@ def parse_anchors(
                 positions.append((column.index, date))
         elif value != AField.SKIP:
             by_field[value] = column.index
-    seen: set[str] = set()
-    naked: list[tuple[str, str, Decimal | None]] = []
+    seen: set[tuple[str, str | None]] = set()
+    naked: list[tuple[str, str, Decimal | None, str | None]] = []
+    language_at = by_field.get(AField.LANGUAGE) if as_naked else None
     for row in table.rows:
         parsed.rows += 1
         keyword = " ".join(show(row.get(by_field[AField.KEYWORD])).split())
@@ -496,14 +530,25 @@ def parse_anchors(
         if not url.startswith(("http://", "https://")):
             parsed.issues.append(f"Строка {row.line}: у «{keyword}» нет адреса — не загружаю.")
             continue
-        if keyword.casefold() in seen:
+        language: str | None = None
+        if language_at is not None:
+            language, problem = _language(row.get(language_at))
+            if problem:
+                parsed.issues.append(f"Строка {row.line}: у «{keyword}» {problem} — не загружаю.")
+                continue
+        if (keyword.casefold(), language) in seen:
             parsed.issues.append(f"Строка {row.line}: «{keyword}» уже был выше — беру первый.")
             continue
-        seen.add(keyword.casefold())
+        seen.add((keyword.casefold(), language))
         if as_naked:
             share_at = by_field.get(AField.SHARE)
             naked.append(
-                (keyword, url, _decimal(row.get(share_at)) if share_at is not None else None)
+                (
+                    keyword,
+                    url,
+                    _decimal(row.get(share_at)) if share_at is not None else None,
+                    language,
+                )
             )
         parsed.anchors.append(
             AnchorRow(
@@ -521,12 +566,14 @@ def parse_anchors(
                     for index, date in positions
                     if (position := _position(row.get(index))) is not _MISSING
                 ),
+                language=language,
             )
         )
     if as_naked:
-        fraction = _fractions(share for _, _, share in naked)
+        fraction = _fractions(share for _, _, share, _ in naked)
         parsed.naked.extend(
-            NakedRow(text, url, _pct(share, fraction)) for text, url, share in naked
+            NakedRow(text, url, _pct(share, fraction), language)
+            for text, url, share, language in naked
         )
 
 
@@ -605,19 +652,30 @@ def _parse_naked(rows: Sequence[Sequence[object]], headers: list[str], parsed: P
     text_at = _find(headers, "anchor text")
     url_at = _find(headers, "url")
     share_at = headers.index("%")
-    raw: list[tuple[str, str, Decimal | None]] = []
-    seen = {row.text.casefold() for row in parsed.naked}
+    language_at = next((headers.index(h) for h in _LANGUAGE_HEADERS if h in headers), None)
+    raw: list[tuple[str, str, Decimal | None, str | None]] = []
+    seen = {(row.text.casefold(), row.language) for row in parsed.naked}
     for cells in rows:
         text = " ".join(show(_cell(cells, text_at)).split())
         url = show(_cell(cells, url_at)).strip()
         if text and url.startswith(("http://", "https://")):
-            if text.casefold() in seen:
+            language: str | None = None
+            if language_at is not None:
+                language, problem = _language(_cell(cells, language_at))
+                if problem:
+                    # CSV безанкорки читает и разметка — замечание уже есть.
+                    if not any(f"у «{text}» {problem}" in issue for issue in parsed.issues):
+                        parsed.issues.append(f"Безанкорка: у «{text}» {problem} — не загружаю.")
+                    continue
+            if (text.casefold(), language) in seen:
                 # Явная разметка уже прочитала этот лист; дубль не создаёт запись.
                 continue
-            seen.add(text.casefold())
-            raw.append((text, url, _decimal(_cell(cells, share_at))))
-    fraction = _fractions(share for _, _, share in raw)
-    parsed.naked.extend(NakedRow(text, url, _pct(share, fraction)) for text, url, share in raw)
+            seen.add((text.casefold(), language))
+            raw.append((text, url, _decimal(_cell(cells, share_at)), language))
+    fraction = _fractions(share for _, _, share, _ in raw)
+    parsed.naked.extend(
+        NakedRow(text, url, _pct(share, fraction), language) for text, url, share, language in raw
+    )
 
 
 def _parse_countries(rows: Sequence[Sequence[object]], headers: list[str], parsed: Parsed) -> None:
@@ -682,6 +740,8 @@ class AnchorPlan:
     parsed: Parsed
     region: Region
     anchor_list: AnchorList | None = None
+    # Язык безанкорки без колонки «Язык» (ADR-086).
+    language: str = DEFAULT_LANGUAGE
     new: list[AnchorRow] = field(default_factory=list)
     changed: list[Change] = field(default_factory=list)
     quiet: list[Change] = field(default_factory=list)
@@ -704,13 +764,18 @@ class AnchorPlan:
 
     def summary(self) -> dict[str, Any]:
         parsed = self.parsed
-        naked = {r.text.casefold(): naked_type(r.text, self.product).label for r in parsed.naked}
+        naked = {
+            (r.text.casefold(), r.language): naked_type(r.text, self.product).label
+            + (f" · {language_name(r.language)}" if r.language else "")
+            for r in parsed.naked
+        }
         dates = sorted({date for row in parsed.anchors for date, _ in row.positions})
         return {
             "region": self.region.name,
             "region_flag": countries.flag_code(self.region.country) or "",
             "positions_country": self.region.positions_country,
-            "new_list": self.anchor_list is None,
+            "new_list": self.anchor_list is None and not parsed.naked_only,
+            "language": language_name(self.language),
             "sheet": parsed.sheet or "",
             "notes": parsed.notes[:SHOWN],
             "rows": parsed.rows,
@@ -720,7 +785,7 @@ class AnchorPlan:
                     "keyword": r.keyword,
                     "url": r.url,
                     "page_type": r.page_type or "",
-                    "naked_type": naked.get(r.keyword.casefold(), ""),
+                    "naked_type": naked.get((r.keyword.casefold(), r.language), ""),
                 }
                 for r in self.new[:SHOWN]
             ],
@@ -740,10 +805,11 @@ class AnchorPlan:
             "positions_changed": self.positions_changed,
             "positions_same": self.positions_same,
             "naked": [
-                {"text": r.text, "share": _pct_text(r.share), "was": ""} for r in self.naked_new
+                {"text": _naked_text(r), "share": _pct_text(r.share), "was": ""}
+                for r in self.naked_new
             ]
             + [
-                {"text": r.text, "share": _pct_text(r.share), "was": _pct_text(k.share)}
+                {"text": _naked_text(r), "share": _pct_text(r.share), "was": _pct_text(k.share)}
                 for k, r in self.naked_changed
             ],
             "naked_new": len(self.naked_new),
@@ -772,7 +838,11 @@ class AnchorPlan:
     @property
     def nothing(self) -> bool:
         return not (
-            (self.anchor_list is None and (self.parsed.anchors or self.parsed.naked))
+            (
+                self.anchor_list is None
+                and not self.parsed.naked_only
+                and (self.parsed.anchors or self.parsed.naked)
+            )
             or self.deactivate
             or self.new
             or self.changed
@@ -797,8 +867,18 @@ _FACTS = (
 
 
 def build_plan(
-    parsed: Parsed, product: Product, *, sync: bool = False, region: Region | None = None
+    parsed: Parsed,
+    product: Product,
+    *,
+    sync: bool = False,
+    region: Region | None = None,
+    language: str | None = None,
 ) -> AnchorPlan:
+    """План загрузки. Ключи — в список региона, безанкоры — продукту по языку (ADR-086).
+
+    `language` — язык безанкорки без колонки «Язык», выбранный при загрузке;
+    не выбран — язык выдачи страны региона, не знаем его — английский.
+    """
     if sync and (not parsed.anchors and not parsed.naked):
         raise ValueError("Полный список пуст: отключение анкоров не выполнено.")
     if sync and parsed.issues:
@@ -806,18 +886,40 @@ def build_plan(
             "В полном списке есть замечания. Исправьте файл или выберите дополнение списка."
         )
     region = region or region_of(product, None)
-    anchor_list = AnchorList.objects.filter(product=product, country=region.country).first()
-    plan = AnchorPlan(product=product, parsed=parsed, region=region, anchor_list=anchor_list)
-    existing = _by_text(anchor_list)
+    naked_only = parsed.naked_only
+    # Загрузка одной безанкорки списка страны не заводит и не трогает.
+    anchor_list = (
+        None
+        if naked_only
+        else AnchorList.objects.filter(product=product, country=region.country).first()
+    )
+    own = language or region_language(region) or DEFAULT_LANGUAGE
+    plan = AnchorPlan(
+        product=product, parsed=parsed, region=region, anchor_list=anchor_list, language=own
+    )
+    keys = _keys(anchor_list)
+    naked = _NakedIndex(product)
+    file_naked = {(row.text.casefold(), row.language or own) for row in parsed.naked}
     in_file: set[str] = set()
     known_rows: list[tuple[Keyword, AnchorRow]] = []
     for row in parsed.anchors:
-        in_file.add(row.keyword.casefold())
-        keyword = existing.get(row.keyword.casefold())
+        text = row.keyword.casefold()
+        keyword: Keyword | None
+        if naked_only:
+            keyword = naked.get(row.keyword, row.language or own)
+        else:
+            in_file.add(text)
+            keyword = keys.get(text)
+            if keyword is None and (
+                naked.get(row.keyword, own) is not None or (text, own) in file_naked
+            ):
+                # Безанкор своего языка на листе анкоров — его ведёт безанкорка.
+                continue
         if keyword is None:
             plan.new.append(row)
             continue
-        known_rows.append((keyword, row))
+        if not naked_only:
+            known_rows.append((keyword, row))
         values: dict[str, Any] = {}
         shown: list[tuple[str, str, str]] = []
         for attr, source, label in _FACTS:
@@ -841,20 +943,30 @@ def build_plan(
             if values:
                 # Только тип «прямой» у ключа без типа — человеку это не новость.
                 plan.quiet.append(Change(keyword, values, []))
-    in_file.update(row.text.casefold() for row in parsed.naked)
-    scope = [
-        k
-        for k in Keyword.objects.filter(anchor_list=anchor_list, is_active=True)
-        if k.keyword.casefold() not in in_file
-        and (
-            (k.anchor_type in NAKED_TYPES and bool(parsed.naked))
-            or (k.anchor_type not in NAKED_TYPES and not parsed.naked_only)
-        )
-    ]
+    scope: list[Keyword] = []
+    if anchor_list is not None:
+        scope += [
+            k
+            for k in Keyword.objects.filter(anchor_list=anchor_list, is_active=True)
+            if k.keyword.casefold() not in in_file
+        ]
+    if parsed.naked:
+        # Полный список безанкорки отключает безанкоры только тех языков, что в
+        # файле: немецкий файл не трогает английскую безанкорку (ADR-086).
+        scope += [
+            k
+            for k in Keyword.objects.filter(
+                product=product,
+                anchor_list__isnull=True,
+                is_active=True,
+                language__in={language for _, language in file_naked},
+            )
+            if (k.keyword.casefold(), k.language) not in file_naked
+        ]
     plan.missing = sorted(k.keyword for k in scope)
     plan.deactivate = scope if sync else []
     _plan_positions(plan, known_rows)
-    _plan_naked(plan, existing)
+    _plan_naked(plan, naked)
     _plan_types(plan)
     _plan_countries(plan)
     return plan
@@ -877,20 +989,17 @@ def _plan_positions(plan: AnchorPlan, known: list[tuple[Keyword, AnchorRow]]) ->
                 plan.positions_changed += 1
             else:
                 plan.positions_same += 1
-    for row in plan.new:
-        plan.positions_new += len(row.positions)
+    if not plan.parsed.naked_only:
+        for row in plan.new:
+            plan.positions_new += len(row.positions)
 
 
-def _plan_naked(plan: AnchorPlan, existing: dict[str, Keyword]) -> None:
+def _plan_naked(plan: AnchorPlan, naked: "_NakedIndex") -> None:
     for row in plan.parsed.naked:
-        keyword = existing.get(row.text.casefold())
+        keyword = naked.get(row.text, row.language or plan.language)
         if keyword is None:
             plan.naked_new.append(row)
-        elif (
-            (row.share is not None and keyword.share != row.share)
-            or keyword.anchor_type not in NAKED_TYPES
-            or not keyword.is_active
-        ):
+        elif (row.share is not None and keyword.share != row.share) or not keyword.is_active:
             plan.naked_changed.append((keyword, row))
             if not keyword.is_active:
                 plan.reactivated.add(keyword.pk)
@@ -934,6 +1043,7 @@ def write(plan: AnchorPlan) -> dict[str, int]:
     """Сведение плана с базой — одной транзакцией. Итог — счётчики для экрана.
 
     Списка региона нет — запись его заводит (в журнале загрузки: отмена уберёт).
+    Загрузка одной безанкорки списков не заводит: безанкоры — продукта (ADR-086).
     """
     product = plan.product
     counts = {
@@ -948,46 +1058,51 @@ def write(plan: AnchorPlan) -> dict[str, int]:
         "reactivated": len(plan.reactivated),
     }
     with transaction.atomic():
-        anchor_list = (
-            plan.anchor_list
-            or AnchorList.objects.get_or_create(product=product, country=plan.region.country)[0]
-        )
-        plan.anchor_list = anchor_list
+        anchor_list: AnchorList | None = None
         created: dict[str, Keyword] = {}
-        for row in plan.new:
-            created[row.keyword.casefold()] = Keyword.objects.create(
-                product=product,
-                anchor_list=anchor_list,
-                keyword=row.keyword,
-                target_url=row.url,
-                volume=row.volume,
-                global_volume=row.global_volume,
-                tool=row.tool or None,
-                page_type=row.page_type or None,
-                anchor_type=AnchorType.EXACT,
+        if not plan.parsed.naked_only:
+            anchor_list = (
+                plan.anchor_list
+                or AnchorList.objects.get_or_create(product=product, country=plan.region.country)[0]
             )
-            counts["created"] += 1
+            plan.anchor_list = anchor_list
+            for row in plan.new:
+                created[row.keyword.casefold()] = Keyword.objects.create(
+                    product=product,
+                    anchor_list=anchor_list,
+                    keyword=row.keyword,
+                    target_url=row.url,
+                    volume=row.volume,
+                    global_volume=row.global_volume,
+                    tool=row.tool or None,
+                    page_type=row.page_type or None,
+                    anchor_type=AnchorType.EXACT,
+                )
+                counts["created"] += 1
         for change in [*plan.changed, *plan.quiet]:
             for attr, value in change.values.items():
                 setattr(change.keyword, attr, value)
             change.keyword.save(update_fields=list(change.values))
             counts["updated"] += 1 if change.shown else 0
-        counts["positions"] = _write_positions(plan, created, anchor_list)
+        if anchor_list is not None:
+            counts["positions"] = _write_positions(plan, created, anchor_list)
         counts["naked"] = _write_naked(plan, anchor_list)
         counts["types"] = _write_types(plan)
         counts["countries"] = _write_countries(plan)
         counts["deactivated"] = Keyword.objects.filter(
-            anchor_list=anchor_list, pk__in=[k.pk for k in plan.deactivate], is_active=True
+            product=product, pk__in=[k.pk for k in plan.deactivate], is_active=True
         ).update(is_active=False)
-        counts["links"] = attach_links(anchor_list)
+        lists = [anchor_list] if anchor_list is not None else AnchorList.of_product(product.pk)
+        counts["links"] = sum(attach_links(item) for item in lists)
     return counts
 
 
 def _write_positions(plan: AnchorPlan, created: dict[str, Keyword], anchor_list: AnchorList) -> int:
-    existing = _by_text(anchor_list)
+    keys = _keys(anchor_list)
     written = 0
     for row in plan.parsed.anchors:
-        keyword = created.get(row.keyword.casefold()) or existing.get(row.keyword.casefold())
+        text = row.keyword.casefold()
+        keyword = created.get(text) or keys.get(text)
         if keyword is None:
             continue
         for date, position in row.positions:
@@ -1001,32 +1116,41 @@ def _write_positions(plan: AnchorPlan, created: dict[str, Keyword], anchor_list:
     return written + plan.positions_changed
 
 
-def _write_naked(plan: AnchorPlan, anchor_list: AnchorList) -> int:
-    """Безанкорные анкоры: тип по тексту, тип страницы — как у ключа с тем же адресом."""
-    page_types = _page_types_by_url(anchor_list)
-    # CSV безанкорки и строки книги могут попасть и в основной лист анкоров.
-    # Их уже записала первая часть этой транзакции: используем свежий список.
-    existing = _by_text(anchor_list)
+def _write_naked(plan: AnchorPlan, anchor_list: AnchorList | None) -> int:
+    """Безанкоры продукта: тип по тексту, тип страницы — как у ключа с тем же адресом."""
+    page_types = _page_types_by_url(plan.product, anchor_list)
+    naked = _NakedIndex(plan.product)
+    # Файл одной безанкорки: объём, раздел и тип страницы — из той же строки.
+    facts = (
+        {(r.keyword.casefold(), r.language or plan.language): r for r in plan.parsed.anchors}
+        if plan.parsed.naked_only
+        else {}
+    )
     written = 0
     for row in plan.naked_new:
-        keyword = existing.get(row.text.casefold())
+        language = row.language or plan.language
+        page_type = _naked_page_type(row, page_types)
+        keyword = naked.get(row.text, language)
         if keyword is None:
+            fact = facts.get((row.text.casefold(), language))
             keyword = Keyword.objects.create(
                 product=plan.product,
-                anchor_list=anchor_list,
+                anchor_list=None,
                 keyword=row.text,
                 target_url=row.url,
                 anchor_type=naked_type(row.text, plan.product),
-                page_type=page_types.get(_url_key(row.url)),
+                page_type=(fact.page_type if fact else None) or page_type,
                 share=row.share,
+                language=language,
+                volume=fact.volume if fact else None,
+                global_volume=fact.global_volume if fact else None,
+                tool=(fact.tool if fact else None) or None,
             )
-            existing[row.text.casefold()] = keyword
-        else:
-            if row.share is not None:
-                keyword.share = row.share
-            keyword.anchor_type = naked_type(row.text, plan.product)
-            keyword.page_type = keyword.page_type or page_types.get(_url_key(row.url))
-            keyword.save(update_fields=["share", "anchor_type", "page_type"])
+            naked.put(keyword)
+        elif row.share is not None:
+            # Тот же безанкор дважды в файле (лист и CSV) — доля последнего.
+            keyword.share = row.share
+            keyword.save(update_fields=["share"])
         written += 1
     for keyword, row in plan.naked_changed:
         fields = []
@@ -1036,12 +1160,24 @@ def _write_naked(plan: AnchorPlan, anchor_list: AnchorList) -> int:
         if row.share is not None:
             keyword.share = row.share
             fields.append("share")
-        if keyword.anchor_type not in NAKED_TYPES:
-            keyword.anchor_type = naked_type(row.text, plan.product)
-            fields.append("anchor_type")
         keyword.save(update_fields=fields)
         written += 1
     return written
+
+
+def _naked_text(row: NakedRow) -> str:
+    """Безанкор в сводке: с языком, если он указан в файле."""
+    return f"{row.text} · {language_name(row.language)}" if row.language else row.text
+
+
+def _naked_page_type(row: NakedRow, page_types: Mapping[str, str]) -> str | None:
+    """Тип страницы безанкора — как у ключа с тем же адресом. Безанкор на языке
+    (convertio.co/de/) ключей своего адреса не имеет — тип главной продукта."""
+    found = page_types.get(_url_key(row.url))
+    if found is None and row.language:
+        parts = urlsplit(row.url)
+        found = page_types.get(_url_key(f"{parts.scheme}://{parts.netloc}/"))
+    return found
 
 
 def _write_types(plan: AnchorPlan) -> int:
@@ -1114,32 +1250,67 @@ def attach_links(anchor_list: AnchorList) -> int:
 
 def naked_type(text: str, product: Product) -> AnchorType:
     """Безанкорный по тексту: адрес, бренд (есть название продукта) или нейтральное слово."""
-    cleaned = text.strip().casefold()
-    domain = product.domain.casefold()
-    if cleaned.startswith(("http://", "https://", "www.")) or cleaned.rstrip("/") == domain:
-        return AnchorType.URL
-    if product.name.casefold() in cleaned or domain in cleaned:
-        return AnchorType.BRANDED
-    return AnchorType.GENERIC
+    return matching.naked_type(text, product.name, product.domain)
 
 
 # ---------- Мелочи ----------
 
 
-def _by_text(anchor_list: AnchorList | None) -> dict[str, Keyword]:
+# Коды разделов сайта, которые не совпадают с ISO 639-1: convertio.co/vn/, /kr/.
+_LANGUAGE_ALIASES = {"vn": "vi", "kr": "ko"}
+
+
+def _language(value: object) -> tuple[str | None, str]:
+    """Язык из ячейки: код (de) или название («Немецкий»). Второе — что не так."""
+    text = show(value).strip()
+    if not text:
+        return None, ""
+    code = text.casefold()
+    code = _LANGUAGE_ALIASES.get(code, code)
+    if code in LANGUAGE_NAMES:
+        return code, ""
+    found = language_code(text.capitalize())
+    if found is not None:
+        return found, ""
+    return None, f"язык «{text}» не узнан (нужен код вроде de или название вроде «Немецкий»)"
+
+
+def region_language(region: Region) -> str | None:
+    """Язык безанкорки без колонки «Язык» — язык выдачи страны региона."""
+    return country_language(region.country)
+
+
+def _keys(anchor_list: AnchorList | None) -> dict[str, Keyword]:
+    """Ключи списка по тексту без учёта регистра."""
     if anchor_list is None:
         return {}
     return {k.keyword.casefold(): k for k in Keyword.objects.filter(anchor_list=anchor_list)}
 
 
-def _page_types_by_url(anchor_list: AnchorList | None) -> dict[str, str]:
+class _NakedIndex:
+    """Безанкоры продукта по тексту и языку (ADR-086): «hier» немецкий и нидерландский."""
+
+    def __init__(self, product: Product) -> None:
+        self.by: dict[tuple[str, str], Keyword] = {}
+        for keyword in Keyword.objects.filter(product=product, anchor_list__isnull=True):
+            self.put(keyword)
+
+    def put(self, keyword: Keyword) -> None:
+        self.by[(keyword.keyword.casefold(), keyword.language or "")] = keyword
+
+    def get(self, text: str, language: str) -> Keyword | None:
+        return self.by.get((text.casefold(), language))
+
+
+def _page_types_by_url(product: Product, anchor_list: AnchorList | None) -> dict[str, str]:
+    """Тип страницы по адресу — у ключей списка; без списка — у ключей всех списков."""
+    keys = Keyword.objects.filter(
+        product=product, page_type__isnull=False, anchor_list__isnull=False
+    )
+    if anchor_list is not None:
+        keys = keys.filter(anchor_list=anchor_list)
     found: dict[str, str] = {}
-    for url, page_type in (
-        Keyword.objects.filter(anchor_list=anchor_list, page_type__isnull=False)
-        .exclude(anchor_type__in=NAKED_TYPES)
-        .order_by("pk")
-        .values_list("target_url", "page_type")
-    ):
+    for url, page_type in keys.order_by("pk").values_list("target_url", "page_type"):
         if page_type:
             found.setdefault(_url_key(url), page_type)
     return found

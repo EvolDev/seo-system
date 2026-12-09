@@ -82,6 +82,7 @@ SCREENS = {
     "admin:plugins": "plugins",
     "admin:keywords_keywordcoverage_changelist": "anchors",
     "admin:keywords_keyword_change": "anchors",
+    "admin:keywords_nakedcoverage_changelist": "naked_anchors",
     "admin:placements_invoice_change": "invoice_card",
     "admin:placements_invoice_add": "invoice_card",
     "admin:content_domainsetting_changelist": "settings",

@@ -11,6 +11,12 @@
 старых ссылок без записанного вида берётся вид ключа — их число показывается
 отдельно, это запасной вариант, а не проверка опубликованного текста.
 
+Безанкор — анкор продукта на языке сайта, без списка (ADR-086). В сводке
+списка он есть со ссылками размещений этого списка: доли типов страниц — смесь
+ссылок страны, какие бы безанкоры в ней ни стояли. Сверх того безанкорка
+считается по языкам — по всему продукту (страница «Безанкоры»). Рекомендации
+предлагают безанкоры языка списка.
+
 Рекомендации — чистая функция от сводки (`recommend`), без LLM: по шагу за раз
 берётся тип страниц с самым большим недобором до цели, внутри типа — анкор,
 у которого ссылок меньше всего, и он засчитывается, как будто уже поставлен.
@@ -26,6 +32,7 @@ from decimal import Decimal
 from django.db import connection
 
 from apps.keywords.models import NAKED_TYPES, AnchorList, PageTypeShare
+from apps.sites.languages import country_language, language_name
 
 # Безанкорные типы строкой — как их отдаёт представление.
 NAKED = frozenset(str(kind) for kind in NAKED_TYPES)
@@ -48,6 +55,7 @@ class Anchor:
     volume: int | None
     global_volume: int | None
     tool: str | None
+    language: str | None = None  # язык безанкора (ADR-086)
 
     @property
     def links(self) -> int:
@@ -56,6 +64,27 @@ class Anchor:
     @property
     def is_naked(self) -> bool:
         return self.anchor_type in NAKED
+
+    def speaks(self, language: str | None) -> bool:
+        """Анкор языка списка: ключ или безанкор на языке `language`."""
+        return self.language is None or language is None or self.language == language
+
+
+@dataclass(frozen=True)
+class LanguageStat:
+    """Безанкорка на одном языке по всему продукту: размещено и ждут."""
+
+    language: str
+    placed: int
+    waiting: int
+
+    @property
+    def name(self) -> str:
+        return language_name(self.language)
+
+    @property
+    def links(self) -> int:
+        return self.placed + self.waiting
 
 
 @dataclass(frozen=True)
@@ -125,6 +154,8 @@ class Overview:
     # Ссылки без анкора из списка: старые «click here», адрес вместо ключа.
     loose_placed: int
     loose_waiting: int
+    # Язык выдачи списка: рекомендации — безанкоры этого языка (ADR-086).
+    language: str | None = None
 
     @property
     def total(self) -> int:
@@ -138,10 +169,11 @@ class Recommendation:
 
 
 def overview(product_id: int, anchor_list: AnchorList | None = None) -> Overview:
-    """Сводка анкоров списка: три запроса и доли из `page_type_shares`.
+    """Сводка анкоров списка: ключи списка, безанкоры продукта и доли.
 
-    Список не задан — основной список продукта. Списков нет — анкоров нет, а
-    ссылки без анкора — все ссылки продукта.
+    Список не задан — основной список продукта. Списков нет — ключей нет, а
+    ссылки без анкора и на безанкоры — все ссылки продукта. Ссылки размещений
+    без выбранного списка считаются у основного.
     """
     if anchor_list is None:
         anchor_list = AnchorList.main_of(product_id)
@@ -151,14 +183,33 @@ def overview(product_id: int, anchor_list: AnchorList | None = None) -> Overview
         cursor.execute(
             """
             SELECT id, keyword, target_url, page_type, anchor_type, share,
-                   links_placed, links_waiting, last_position, volume, global_volume, tool
+                   links_placed, links_waiting, last_position, volume, global_volume, tool,
+                   language
             FROM v_keyword_coverage
             WHERE anchor_list_id = %s AND is_active
             ORDER BY id
             """,
             [list_id],
         )
-        anchors = tuple(Anchor(*row) for row in cursor.fetchall())
+        keys = tuple(Anchor(*row) for row in cursor.fetchall())
+        # Безанкоры продукта — со ссылками только размещений этого списка (ADR-086).
+        cursor.execute(
+            """
+            SELECT k.id, k.keyword, k.target_url, k.page_type, k.anchor_type::text, k.share,
+                   COUNT(p.id) FILTER (WHERE p.status = 'placed'),
+                   COUNT(p.id) FILTER (WHERE p.status IN ('in_work','ordered','writing')),
+                   NULL, k.volume, k.global_volume, k.tool, k.language
+            FROM keywords k
+            LEFT JOIN placement_links pl ON pl.keyword_id = k.id
+            LEFT JOIN placements p ON p.id = pl.placement_id
+              AND (p.anchor_list_id = %s OR (p.anchor_list_id IS NULL AND %s))
+            WHERE k.product_id = %s AND k.anchor_list_id IS NULL AND k.is_active
+            GROUP BY k.id
+            ORDER BY k.id
+            """,
+            [list_id, is_main, product_id],
+        )
+        anchors = keys + tuple(Anchor(*row) for row in cursor.fetchall())
         # Непривязанные ссылки — размещений этого списка; размещения без списка
         # (не выбирали) — у основного. Выключенные анкоры исключены.
         cursor.execute(
@@ -184,11 +235,14 @@ def overview(product_id: int, anchor_list: AnchorList | None = None) -> Overview
             FROM placement_links pl
             JOIN placements p ON p.id = pl.placement_id
             JOIN keywords k ON k.id = pl.keyword_id
-            WHERE k.anchor_list_id = %s AND k.is_active AND k.page_type IS NOT NULL
+            WHERE k.is_active AND k.page_type IS NOT NULL
+              AND (k.anchor_list_id = %s
+                   OR (k.anchor_list_id IS NULL AND k.product_id = %s
+                       AND (p.anchor_list_id = %s OR (p.anchor_list_id IS NULL AND %s))))
               AND p.status IN ('placed', 'in_work', 'ordered', 'writing')
             GROUP BY 1, 2, 3
             """,
-            [list_id],
+            [list_id, product_id, list_id, is_main],
         )
         kinds = kind_stats(cursor.fetchall())
     shares = tuple(
@@ -205,6 +259,34 @@ def overview(product_id: int, anchor_list: AnchorList | None = None) -> Overview
         waiting=sum(a.waiting for a in anchors) + loose_waiting,
         loose_placed=loose_placed,
         loose_waiting=loose_waiting,
+        language=country_language(anchor_list.country) if anchor_list is not None else None,
+    )
+
+
+def language_stats(product_id: int) -> tuple[LanguageStat, ...]:
+    """Безанкорка по языкам — все регионы продукта: «hier» на хорватской площадке
+    со списком США — немецкая (ADR-086). Большие первыми."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT k.language,
+                   COUNT(*) FILTER (WHERE p.status = 'placed'),
+                   COUNT(*) FILTER (WHERE p.status IN ('in_work','ordered','writing'))
+            FROM placement_links pl
+            JOIN placements p ON p.id = pl.placement_id
+            JOIN keywords k ON k.id = pl.keyword_id
+            WHERE k.product_id = %s AND k.anchor_list_id IS NULL
+              AND p.status IN ('placed', 'in_work', 'ordered', 'writing')
+            GROUP BY k.language
+            """,
+            [product_id],
+        )
+        rows = cursor.fetchall()
+    return tuple(
+        sorted(
+            (LanguageStat(code, placed, waiting) for code, placed, waiting in rows),
+            key=lambda item: (-item.links, item.name),
+        )
     )
 
 
@@ -278,18 +360,23 @@ def recommend(
     limit: int,
     skip_top: int,
     exclude: Iterable[int] = (),
+    language: str | None = None,
 ) -> list[Recommendation]:
     """Анкоры по порядку: что ставить, чтобы доли пришли к цели.
 
     `exclude` — анкоры, которые уже стоят в этом размещении. Ключ на позиции
     от 1 до `skip_top` не предлагается: он уже в топе. Безанкорному позиция не
-    нужна. Без долей у продукта — просто анкоры, у которых ссылок меньше всего.
+    нужна. Безанкор другого языка, чем `language` (язык списка), не предлагается:
+    его выбирают в «Без анкора» (ADR-086). Без долей у продукта — просто анкоры,
+    у которых ссылок меньше всего.
     """
     excluded = set(exclude)
+    anchors = list(anchors)
     pool = [
         a
         for a in anchors
         if a.id not in excluded
+        and a.speaks(language)
         and (a.is_naked or a.position is None or not 1 <= a.position <= skip_top)
     ]
     extra: dict[int, int] = {}

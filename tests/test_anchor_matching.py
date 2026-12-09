@@ -207,16 +207,20 @@ def test_form_url_settles_ambiguous_phrase(placement: Placement, keys: dict[str,
     assert form.save().keyword == keys["convert mp4 to mp3"]
 
 
-def test_form_manual_key_without_it_in_text_needs_kind(
+def test_form_manual_key_without_it_in_text_is_diluted(
     placement: Placement, keys: dict[str, Keyword]
 ) -> None:
-    form = _form(placement, keyword=keys["mp4 to mp3"], text="click here")
-    assert not form.is_valid()
-    assert "во фразе нет" in form.errors["kind"][0]
-    form = _form(placement, keyword=keys["mp4 to mp3"], text="click here", kind="generic")
+    """ADR-086: ключ выбрал человек, а во фразе его нет — разбавленная, вид не спрашиваем."""
+    form = _form(placement, keyword=keys["mp4 to mp3"], text="converting MP4 into MP3")
     assert form.is_valid(), form.errors
     link = form.save()
-    assert (link.keyword, link.anchor_type) == (keys["mp4 to mp3"], AnchorType.GENERIC)
+    assert (link.keyword, link.anchor_type) == (keys["mp4 to mp3"], AnchorType.DILUTED)
+
+
+def test_form_naked_kind_needs_naked_anchor(placement: Placement, keys: dict[str, Keyword]) -> None:
+    form = _form(placement, keyword=keys["mp4 to mp3"], text="click here", kind="naked")
+    assert not form.is_valid()
+    assert "не безанкор" in form.errors["keyword"][0]
 
 
 def test_form_free_phrase_without_key_is_saved(
@@ -272,7 +276,17 @@ def test_manual_kind_is_shown_and_kept(placement: Placement, keys: dict[str, Key
         target_url=MP3,
     )
     form = PlacementLinkForm(instance=link, product_id=placement.product_id)
-    assert form.fields["kind"].initial == AnchorType.BRANDED
+    assert form.fields["kind"].initial == "naked"
+    form = _form(
+        placement,
+        keyword=keys["mp4 to mp3"],
+        text="mp4 to mp3",
+        kind="naked",
+        url=MP3,
+        instance=link,
+    )
+    assert form.is_valid(), form.errors
+    assert form.save().anchor_type == AnchorType.BRANDED
     auto = PlacementLink.objects.create(
         placement=placement,
         keyword=keys["mp4 to mp3"],
@@ -317,7 +331,7 @@ def test_match_view(admin_client: Client, convertio: Product, keys: dict[str, Ke
         url,
         {"product": str(convertio.pk), "text": "click here", "keyword": str(keys["mp4 to mp3"].pk)},
     ).json()
-    assert manual["kind"] is None and manual["candidates"] == []
+    assert manual["kind"] == "diluted" and manual["candidates"] == []
     ambiguous = admin_client.get(
         url, {"product": str(convertio.pk), "text": "convert mp4 to mp3 online"}
     ).json()

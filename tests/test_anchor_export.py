@@ -108,7 +108,8 @@ def test_excel_all_pages_four_columns_and_full_urls(admin_client: Client, produc
     assert data[-1] == ["audio 547", "https://convertio.co/wav-mp3/", 547, 1094]
 
 
-@pytest.mark.parametrize("activity,expected", [("active", 549), ("inactive", 1), ("all", 550)])
+# Безанкор «Convertio» — на странице «Безанкоры», не здесь (ADR-086).
+@pytest.mark.parametrize("activity,expected", [("active", 548), ("inactive", 1), ("all", 549)])
 def test_activity_filter_both_transfers(
     admin_client: Client, product: Product, activity: str, expected: int
 ) -> None:
@@ -117,10 +118,11 @@ def test_activity_filter_both_transfers(
     assert len(rows(admin_client, product=product.pk, activity=activity)) == expected + 1
 
 
-def test_search_and_naked_filter(admin_client: Client, product: Product) -> None:
-    assert rows(admin_client, product=product.pk, kind="naked")[1:] == [
-        ["Convertio", "https://convertio.co/", None, None]
-    ]
+def test_search_and_no_naked(admin_client: Client, product: Product) -> None:
+    # Безанкоры — на своей странице (ADR-086); старый параметр `kind` не мешает.
+    found = rows(admin_client, product=product.pk, q="Convertio")
+    assert "Convertio" not in [row[0] for row in found]
+    assert len(rows(admin_client, product=product.pk, kind="naked")) == 549
     assert rows(admin_client, product=product.pk, q="audio 547")[1:] == [
         ["audio 547", "https://convertio.co/wav-mp3/", 547, 1094]
     ]

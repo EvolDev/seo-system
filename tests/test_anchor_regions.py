@@ -52,13 +52,14 @@ def br(convertio: Product, us: AnchorList) -> AnchorList:
 
 @pytest.fixture
 def anchors(convertio: Product, us: AnchorList, br: AnchorList) -> dict[str, Keyword]:
-    """Одни и те же тексты в двух списках — на разные страницы."""
+    """Одни и те же тексты в двух списках — на разные страницы. Бренд — безанкор
+    продукта на языке страны списка (ADR-086): английский и португальский."""
     made = {}
-    for name, anchor_list, text, url, kind in (
-        ("us_mp3", us, "mp4 to mp3", MP3, AnchorType.EXACT),
-        ("br_mp3", br, "mp4 to mp3", MP3_PT, AnchorType.EXACT),
-        ("us_brand", us, "Convertio", HOME, AnchorType.BRANDED),
-        ("br_brand", br, "Convertio", HOME_PT, AnchorType.BRANDED),
+    for name, anchor_list, text, url, kind, language in (
+        ("us_mp3", us, "mp4 to mp3", MP3, AnchorType.EXACT, None),
+        ("br_mp3", br, "mp4 to mp3", MP3_PT, AnchorType.EXACT, None),
+        ("us_brand", us, "Convertio", HOME, AnchorType.BRANDED, "en"),
+        ("br_brand", br, "Convertio", HOME_PT, AnchorType.BRANDED, "pt"),
     ):
         made[name] = Keyword.objects.create(
             product=convertio,
@@ -67,6 +68,7 @@ def anchors(convertio: Product, us: AnchorList, br: AnchorList) -> dict[str, Key
             target_url=url,
             page_type="Video",
             anchor_type=kind,
+            language=language,
         )
     return made
 
@@ -97,6 +99,7 @@ class TestModel:
     def test_keyword_without_list_goes_to_main(self, convertio: Product) -> None:
         # Продукт без списков: первый анкор заводит основной — США.
         keyword = Keyword.objects.create(product=convertio, keyword="convert", target_url=HOME)
+        assert keyword.anchor_list is not None
         assert (keyword.anchor_list.country, keyword.anchor_list.region_name) == ("us", "США")
         again = Keyword.objects.create(product=convertio, keyword="convert file", target_url=HOME)
         assert again.anchor_list == keyword.anchor_list
@@ -333,7 +336,10 @@ class TestPlacementCard:
     ) -> None:
         url = reverse("admin:keywords_anchor_summary", args=[convertio.pk])
         page = admin_client.get(url, {"list": br.pk}).content.decode()
-        assert f'<option value="{br.pk}" data-flag="br" selected>Бразилия</option>' in page
+        assert (
+            f'<option value="{br.pk}" data-flag="br" data-language="pt" selected>Бразилия</option>'
+            in page
+        )
         assert f"list={br.pk}" in page  # «Все анкоры» — на этот список
         site = Site.objects.create(domain="segs.com.br")
         guessed = admin_client.get(url, {"site": site.pk}).content.decode()
@@ -442,8 +448,9 @@ class TestAnchorsPage:
         html = admin_client.get(PAGE, {"list": br.pk}).content.decode()
         assert delete_url in html and "Удалить список «Бразилия»" in html
         confirm = _text(admin_client.get(delete_url).content.decode())
+        # Португальский бренд — безанкор продукта, не списка: остаётся (ADR-086).
         for line in (
-            "Ключи: 2",
+            "Ключи: 1",
             "Позиции ключей: 1",
             "Размещения останутся без «список анкоров»: 1",
             "Ссылки останутся без «ключ»: 1",

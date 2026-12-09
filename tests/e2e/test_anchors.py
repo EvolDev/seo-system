@@ -206,12 +206,14 @@ def test_diluted_phrase_finds_key(
     expect(first.locator("input[data-anchor-url]")).to_have_value("https://convertio.co/mp4-mp3/")
     expect(hint).to_contain_text("Вид: разбавленный")
 
-    # Ключ выбрали вручную, а во фразе его нет — вид не угадываем, фразу не трогаем.
+    # Ключ выбрали вручную, а во фразе его нет — ссылка разбавленная (ADR-086),
+    # фразу не трогаем, ключ из фразы предлагаем.
     picker.fill("mov")
     picker.press("Enter")
     expect(picker).to_have_value("mov to mp4")
     expect(text).to_have_value("Convertio's mp4 to mp3 tool")
-    expect(hint).to_contain_text("во фразе нет")
+    expect(hint).to_contain_text("Вид: разбавленный")
+    expect(hint).to_contain_text("Во фразе:")
     hint.locator(".seo-anchor-hint-pick", has_text="mp4 to mp3").click()
     expect(picker).to_have_value("mp4 to mp3")
     expect(hint).to_contain_text("Вид: разбавленный")

@@ -184,13 +184,17 @@ def placement_countries(product_id: int) -> Counter[str]:
 
 
 def options(lists: Sequence[AnchorList]) -> list[dict[str, str]]:
-    """Списки для выбора с флагами: id, страна, название, флаг."""
+    """Списки для выбора с флагами: id, страна, название, флаг и язык выдачи.
+
+    Язык — для «Без анкора» в ссылке: безанкор по умолчанию на языке списка (ADR-086).
+    """
     return [
         {
             "id": str(item.pk),
             "country": item.country,
             "name": item.region_name,
             "flag": countries.flag_code(item.country) or "",
+            "language": country_language(item.country) or "",
         }
         for item in lists
     ]

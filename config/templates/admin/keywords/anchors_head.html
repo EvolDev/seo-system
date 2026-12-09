@@ -33,7 +33,7 @@
   <p class="seo-sub">Статистика и рекомендации — по активным анкорам списка{% if page.anchor_list %} «{{ page.anchor_list.region_name }}»{% endif %}; цели долей общие для всех регионов. У неактивных сохраняются старые размещения и позиции.</p>
   <dl class="seo-anchors-tiles">
     <div><dt>Ключей</dt><dd>{{ page.keys }}</dd></div>
-    <div><dt>Безанкорных</dt><dd>{{ page.naked_count }}</dd></div>
+    <div title="Ссылки размещений этого региона на безанкоры любого языка"><dt>Безанкорных ссылок</dt><dd>{{ page.naked_links }}</dd></div>
     <div><dt>Размещено</dt><dd class="seo-anchor-placed">{{ page.data.placed }}</dd></div>
     <div><dt>Ждут</dt><dd class="seo-anchor-waiting">{{ page.data.waiting }}</dd></div>
     <div title="Ссылки без привязанного анкора: старые «Read more», адрес вместо ключа"><dt>Без анкора из списка</dt><dd>{{ page.data.loose_placed|add:page.data.loose_waiting }}</dd></div>
@@ -91,27 +91,9 @@
 
   <div class="seo-anchors-pair">
     <details class="seo-anchors-block" open>
-      <summary><h3>Безанкорка</h3><span class="seo-sub">бренд, адрес, нейтральные слова — доля внутри безанкорки</span></summary>
-      {% if page.naked %}
-      <div class="seo-table-wrap seo-anchors-scroll">
-      <table class="seo-anchors-table">
-        <thead><tr><th>Анкор</th><th class="seo-num-col">Цель</th><th class="seo-num-col">Ссылок</th><th class="seo-num-col">Факт</th></tr></thead>
-        <tbody>
-        {% for row in page.naked %}
-          <tr>
-            <td>{{ row.anchor.keyword }}</td>
-            <td class="seo-num-col">{% include "admin/keywords/_share_input.html" with kind="naked" id=row.anchor.id field="share" value=row.share label=row.anchor.keyword %}</td>
-            <td class="seo-num-col">{{ row.links|default:"—" }}</td>
-            <td class="seo-num-col">{{ row.fact }}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-        <tfoot><tr><td>Сумма</td><td class="seo-num-col"><b>{{ page.naked_sum }}</b></td><td colspan="2"></td></tr></tfoot>
-      </table>
-      </div>
-      {% else %}
-      <p class="seo-sub">Безанкорных анкоров нет — придут из листа «Распределение безанкорки» или окном «＋ Новый анкор».</p>
-      {% endif %}
+      <summary><h3>Безанкорка</h3><span class="seo-sub">бренд, адрес, нейтральные слова</span></summary>
+      <p class="seo-sub">Безанкоры — не списка страны, а языка сайта: немецкий «hier» ставится с площадки любого региона. Доля безанкорных ссылок этого региона — в «Долях по типам страниц» выше.</p>
+      <p><a class="seo-btn" href="{{ page.naked_url }}">Безанкоры по языкам →</a></p>
     </details>
 
     <details class="seo-anchors-block" open>
@@ -133,4 +115,6 @@
     </details>
   </div>
   {% include "admin/keywords/anchor_dialog.html" with dialog=page product=page.product %}
+  {# Ссылки анкора — на место таблицы по «Где стоят ▸» или щелчку по строке. #}
+  <div class="seo-anchor-links-pane" data-anchor-links-pane hidden></div>
 </section>

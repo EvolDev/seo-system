@@ -259,21 +259,67 @@
     });
   }
 
+  // Язык выдачи выбранного списка анкоров: безанкор по умолчанию на нём (ADR-086).
+  function listLanguage() {
+    var chosen = document.querySelector("[data-anchor-block] select[data-anchor-list]");
+    var option = chosen ? chosen.selectedOptions[0] : null;
+    return option ? option.dataset.language || "" : "";
+  }
+
+  // «Без анкора» в строке ссылки — выбранный язык ("" — язык не выбран); иначе null.
+  function nakedMode(select) {
+    var kind = inRow(select, "[data-anchor-kind]");
+    if (!kind || kind.value !== "naked") return null;
+    var language = inRow(select, "[data-anchor-language]");
+    return { language: language ? language.value : "" };
+  }
+
+  // Вариант подходит строке: свой продукт, свой список или безанкор нужного языка.
+  function fits(select, option, product, list) {
+    if (!option.value || (product && option.dataset.product !== product)) return false;
+    var mode = nakedMode(select);
+    if (mode) {
+      if (!option.dataset.naked) return false;
+      if (mode.language) return option.dataset.language === mode.language;
+      return !list || !option.dataset.list || option.dataset.list === list;
+    }
+    if (list && option.dataset.list && option.dataset.list !== list) return false;
+    // Безанкоры других языков в обычном поиске не мешают: они — в «Без анкора».
+    var own = listLanguage();
+    return !(own && option.dataset.language && option.dataset.language !== own);
+  }
+
+  // Один безанкор на текст и язык: «Convertio» на португальском есть и у списка
+  // Бразилии, и в общей безанкорке — показываем из своего списка (ADR-086).
+  function unique(options, list) {
+    var own = options.filter(function (o) { return o.dataset.list === list; });
+    var rest = options.filter(function (o) { return o.dataset.list !== list; });
+    var seen = {};
+    var order = new Map(options.map(function (o, i) { return [o, i]; }));
+    return own.concat(rest).filter(function (o) {
+      if (!o.dataset.language) return true;
+      var key = norm(o.textContent) + "|" + o.dataset.language;
+      if (seen[key]) return false;
+      seen[key] = true;
+      return true;
+    }).sort(function (a, b) { return order.get(a) - order.get(b); });
+  }
+
   function render(select, query) {
     var picker = select.seoPicker;
     var product = productOf(select);
     var list = listOf(select);
+    var mode = nakedMode(select);
     var q = norm(query);
     var starts = [];
     var contains = [];
     Array.prototype.forEach.call(select.options, function (option) {
-      if (!option.value || (product && option.dataset.product !== product)) return;
-      if (list && option.dataset.list && option.dataset.list !== list) return;
+      if (!fits(select, option, product, list)) return;
       var text = norm(option.textContent);
       if (!q || text.indexOf(q) === 0) starts.push(option);
       else if (text.indexOf(q) !== -1) contains.push(option);
     });
-    var found = starts.concat(contains);
+    var found = unique(starts.concat(contains), list);
     picker.list.textContent = "";
     picker.items = [];
     found.slice(0, MAX_SHOWN).forEach(function (option) {
@@ -296,7 +342,10 @@
         li.appendChild(name);
         var meta = document.createElement("span");
         meta.className = "seo-picker-meta";
-        meta.textContent = item.option.dataset.naked ? "безанкор" : item.option.dataset.type || "";
+        var languageName = item.option.dataset.languageName;
+        meta.textContent = item.option.dataset.naked
+          ? "безанкор" + (languageName && !mode ? " · " + languageName : "")
+          : item.option.dataset.type || "";
         li.appendChild(meta);
         if (item.option.selected) li.classList.add("seo-picker-current");
       }
@@ -305,7 +354,11 @@
     if (!found.length) {
       var empty = document.createElement("li");
       empty.className = "seo-picker-empty";
-      empty.textContent = q ? "Такого анкора нет" : list ? "В списке нет анкоров" : "У продукта нет анкоров";
+      empty.textContent = q
+        ? "Такого анкора нет"
+        : mode
+          ? "Безанкоров на этом языке нет — их добавляет загрузка файла анкоров"
+          : list ? "В списке нет анкоров" : "У продукта нет анкоров";
       picker.list.insertBefore(empty, picker.list.firstChild);
     } else if (found.length > MAX_SHOWN) {
       var more = document.createElement("li");
@@ -347,7 +400,69 @@
     return select.value && select.selectedOptions[0] ? select.selectedOptions[0].textContent.trim() : "";
   }
 
+  // ---------- «Без анкора»: язык, затем безанкор (ADR-086) ----------
+
+  function fieldRow(node) {
+    return node.closest(".form-row") || node.parentNode;
+  }
+
+  function hasLanguage(language, code) {
+    return Array.prototype.some.call(language.options, function (o) { return o.value && o.value === code; });
+  }
+
+  // Язык по умолчанию: у выбранного безанкора, иначе язык списка, иначе английский.
+  function defaultLanguage(select, language) {
+    var option = select.selectedOptions[0];
+    var wanted = [option && option.dataset.naked ? option.dataset.language : "", listLanguage(), "en"];
+    for (var i = 0; i < wanted.length; i += 1) {
+      if (wanted[i] && hasLanguage(language, wanted[i])) return wanted[i];
+    }
+    var first = Array.prototype.find.call(language.options, function (o) { return o.value; });
+    return first ? first.value : "";
+  }
+
+  // Выбранный анкор не подходит новому виду или языку — поле, текст и адрес очищаются.
+  function dropUnfit(select) {
+    var option = select.selectedOptions[0];
+    if (!option || !option.value || fits(select, option, productOf(select), listOf(select))) return;
+    var text = inRow(select, "[data-anchor-text]");
+    if (text && norm(text.value) === norm(select.dataset.prevKey)) text.value = "";
+    var url = urlInputOf(select);
+    if (url && url.value && url.value === url.dataset.autoUrl) {
+      url.value = "";
+      url.dataset.autoUrl = "";
+    }
+    select.value = "";
+    if (select.seoPicker) select.seoPicker.input.value = "";
+    select.dataset.prevKey = "";
+    select.dataset.auto = "";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function wireKind(select) {
+    var kind = inRow(select, "[data-anchor-kind]");
+    var language = inRow(select, "[data-anchor-language]");
+    if (!kind || !language || kind.seoKindWired) return;
+    kind.seoKindWired = true;
+    function sync(initial) {
+      var naked = kind.value === "naked";
+      fieldRow(language).hidden = !naked;
+      if (naked && !language.value) language.value = defaultLanguage(select, language);
+      if (!initial) dropUnfit(select);
+    }
+    kind.addEventListener("change", function () { sync(false); });
+    language.addEventListener("change", function () {
+      dropUnfit(select);
+      // Язык выбран — сразу список безанкоров этого языка.
+      if (select.seoPicker) {
+        select.seoPicker.input.focus();
+      }
+    });
+    sync(true);
+  }
+
   function wireText(select) {
+    wireKind(select);
     var text = inRow(select, "[data-anchor-text]");
     if (!text || text.seoWired) return;
     text.seoWired = true;
@@ -445,7 +560,7 @@
       } else if (answer.kind_label) {
         lines.push(line("Вид: " + answer.kind_label.toLowerCase()));
       } else {
-        lines.push(line("Ключа «" + keyText(select) + "» во фразе нет — выберите вид ссылки", true));
+        lines.push(line("Вид определится при сохранении"));
       }
     }
     if (answer.candidates.length) {
@@ -560,9 +675,12 @@
     button.disabled = true;
     try {
       var list = field(dialog, "list");
+      // Окно «Безанкоров» — язык вместо списка (ADR-086).
+      var language = field(dialog, "language");
       var answer = await post(dialog.dataset.addUrl, {
         product: dialog.dataset.product || "",
         list: list ? list.value : "",
+        language: language ? language.value : "",
         keyword: field(dialog, "keyword").value,
         target_url: field(dialog, "target_url").value,
         page_type: field(dialog, "page_type").value,
@@ -596,10 +714,14 @@
       option.value = String(anchor.id);
       option.textContent = anchor.keyword;
       option.dataset.product = String(anchor.product);
-      option.dataset.list = String(anchor.list);
+      option.dataset.list = anchor.list ? String(anchor.list) : "";
       option.dataset.url = anchor.url;
       option.dataset.type = anchor.page_type || "";
       if (anchor.naked) option.dataset.naked = "1";
+      if (anchor.language) {
+        option.dataset.language = anchor.language;
+        option.dataset.languageName = anchor.language_name || "";
+      }
       select.appendChild(option);
     });
   }
@@ -660,7 +782,9 @@
     if (!line) return;
     var other = chosen ? linkSelects().filter(function (select) {
       var option = select.selectedOptions[0];
-      return select.value && option && option.dataset.list && option.dataset.list !== chosen.value;
+      // Безанкор с языком ставят из любого списка (ADR-086).
+      return select.value && option && option.dataset.list && option.dataset.list !== chosen.value &&
+        !option.dataset.language;
     }).length : 0;
     line.hidden = !other;
     line.textContent = other
@@ -742,6 +866,53 @@
     }
   }
 
+  // ---------- «Безанкоры»: ссылки безанкора на месте списка (ADR-086) ----------
+
+  var linksScroll = 0;
+
+  // Ссылки анкора на «Анкорах» и «Безанкорах»: на место таблицы, «← Назад» — обратно.
+  function linksParts() {
+    var page = document.querySelector("[data-anchors-page]");
+    if (!page) return null;
+    return {
+      page: page,
+      pane: page.querySelector("[data-anchor-links-pane]"),
+      hidden: [document.getElementById("changelist"), page.querySelector("[data-anchor-languages]")]
+        .filter(Boolean),
+    };
+  }
+
+  async function showAnchorLinks(url) {
+    var parts = linksParts();
+    if (!parts || !parts.pane) return;
+    linksScroll = window.scrollY;
+    try {
+      var response = await fetch(url, { credentials: "same-origin" });
+      if (!response.ok) throw new Error("сервер ответил " + response.status);
+      parts.pane.innerHTML = await response.text();
+    } catch (error) {
+      toast("Ссылки не открылись: " + error.message, "error");
+      return;
+    }
+    parts.hidden.forEach(function (node) { node.hidden = true; });
+    parts.pane.hidden = false;
+    parts.pane.scrollIntoView({ block: "start" });
+  }
+
+  function hideAnchorLinks() {
+    var parts = linksParts();
+    if (!parts || !parts.pane) return;
+    parts.pane.hidden = true;
+    parts.pane.textContent = "";
+    parts.hidden.forEach(function (node) { node.hidden = false; });
+    window.scrollTo(0, linksScroll);
+  }
+
+  // Щелчок по строке, а не по ссылке, кнопке, полю или флажку в ней.
+  function plainRowClick(target) {
+    return !target.closest("a, button, input, select, label, textarea");
+  }
+
   // ---------- Обработчики на document ----------
 
   document.addEventListener("click", function (event) {
@@ -757,6 +928,31 @@
     if (pick) {
       event.preventDefault();
       pickRecommended(pick);
+      return;
+    }
+    var links = target.closest("[data-anchor-links]");
+    if (links) {
+      event.preventDefault();
+      showAnchorLinks(links.dataset.anchorLinks);
+      return;
+    }
+    if (target.closest("[data-anchor-back]")) {
+      event.preventDefault();
+      hideAnchorLinks();
+      return;
+    }
+    var row = target.closest("[data-naked-page] tr[data-href]") ||
+      (document.querySelector("[data-anchors-page] [data-anchor-links-pane]")
+        ? target.closest("#result_list tbody tr")
+        : null);
+    if (row && plainRowClick(target)) {
+      if (row.dataset.href) {
+        if (window.seoNav && window.seoNav.enabled) window.seoNav.visit(row.dataset.href);
+        else window.location.href = row.dataset.href;
+        return;
+      }
+      var button = row.querySelector("[data-anchor-links]");
+      if (button) showAnchorLinks(button.dataset.anchorLinks);
       return;
     }
     var dialog = target.closest("[data-anchor-dialog]");

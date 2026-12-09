@@ -232,7 +232,7 @@ class PlacementLinkInline(StackedInline):
     fieldsets = (
         (
             None,
-            {"fields": ("keyword", "text", "kind", "target_url")},
+            {"fields": ("kind", "language", "keyword", "text", "target_url")},
         ),
         (
             "На странице — заполняет проверка",

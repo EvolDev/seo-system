@@ -9,10 +9,19 @@ seo/anchors.js; добавленный анкор приходит событи�
 нет имён: с формой размещения они не уходят, значения собирает скрипт.
 Список анкоров — регион (ADR-075): заранее выбран открытый на странице или
 выбранный в блоке размещения; свой список окно не заводит — их заводит загрузка.
+На странице «Безанкоры» (dialog.naked, ADR-086) вместо списка — язык: безанкор
+не списка страны, а языка сайта.
 {% endcomment %}
 <dialog class="seo-anchor-dialog" data-anchor-dialog data-add-url="{{ dialog.add_url }}" data-product="{{ product.pk|unlocalize }}" aria-labelledby="seo-anchor-dialog-title">
   <div class="seo-anchor-dialog-body">
-    <h2 id="seo-anchor-dialog-title">Новый анкор <span class="seo-sub" data-anchor-dialog-product>{{ product.name }}</span></h2>
+    <h2 id="seo-anchor-dialog-title">{% if dialog.naked %}Новый безанкор{% else %}Новый анкор{% endif %} <span class="seo-sub" data-anchor-dialog-product>{{ product.name }}</span></h2>
+    {% if dialog.naked %}
+    <label>Язык
+      <select data-dialog-field="language">
+        {% for code, name in dialog.languages %}<option value="{{ code }}"{% if code == dialog.current_language %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% else %}
     <label>Список анкоров
       <div class="seo-country seo-anchor-dialog-list" data-country-picker data-auto data-label="Список анкоров" data-placeholder="США, Бразилия…">
         <select data-dialog-field="list">
@@ -22,7 +31,8 @@ seo/anchors.js; добавленный анкор приходит событи�
         </select>
       </div>
     </label>
-    <label>Анкор<input type="text" data-dialog-field="keyword" maxlength="200" autocomplete="off" placeholder="mp4 to mp3"></label>
+    {% endif %}
+    <label>{% if dialog.naked %}Безанкор{% else %}Анкор{% endif %}<input type="text" data-dialog-field="keyword" maxlength="200" autocomplete="off" placeholder="{% if dialog.naked %}hier{% else %}mp4 to mp3{% endif %}"></label>
     <label>Куда ведёт<input type="url" data-dialog-field="target_url" maxlength="2000" autocomplete="off" placeholder="https://{{ dialog.product_domain|default:product.domain }}/…"></label>
     <label>Тип страницы <span class="seo-sub">— если знаете: так анкор попадёт в доли</span>
       <select data-dialog-field="page_type">

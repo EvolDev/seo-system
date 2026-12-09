@@ -159,8 +159,10 @@ class TestRegionUpload:
             "convert",
             "old us key",
             "mp4 to mp3",
-            "Convertio",
         }
+        # Безанкорка книги США — английские безанкоры продукта, не списка (ADR-086).
+        naked = Keyword.objects.get(product=convertio, anchor_list__isnull=True)
+        assert (naked.keyword, naked.language) == ("Convertio", "en")
         assert not AnchorList.objects.filter(country="br").exists()
 
     def test_two_unmarked_sheets_ask_to_split(self, convertio: Product, us: AnchorList) -> None:

@@ -11,10 +11,16 @@
 
 Анкоры продукта живут списками по регионам (ADR-075): у США и Бразилии свои
 анкоры, адреса и позиции, хотя тексты бывают одни и те же («convert»).
+
+Безанкор — анкор продукта на языке его сайта, а не списка страны (ADR-086):
+«hier» ведёт на convertio.co/de/ и ставится с площадки любого региона. У
+безанкора нет списка, но есть язык; у ключа — список и нет языка. Страница
+безанкоров — «Безанкоры» с выбором языка.
 """
 
 from typing import Any, ClassVar
 
+from django.core.exceptions import ValidationError
 from django.db import models
 
 from apps.sites import countries
@@ -24,6 +30,8 @@ from config.db import PgCurrentDate, PgEnumField, PgNow
 # Регион первого списка продукта, если его заводит не загрузка: анкоры до
 # регионов — это США (пользователь, 24.10.2026).
 DEFAULT_REGION = "us"
+# Язык безанкора, когда его не указали: английский — корень сайта продукта.
+DEFAULT_LANGUAGE = "en"
 
 
 class AnchorType(models.TextChoices):
@@ -35,6 +43,10 @@ class AnchorType(models.TextChoices):
     BRANDED = "branded", "Бренд"
     URL = "url", "Голый адрес"
     GENERIC = "generic", "Нейтральное слово"
+
+
+# Безанкорные типы строкой — для ограничений базы (у модели — `NAKED_TYPES`).
+NAKED = ["branded", "url", "generic"]
 
 
 class AnchorList(models.Model):
@@ -117,13 +129,15 @@ class Keyword(models.Model):
         db_index=False,
     )
     # Продукт — тот же, что у списка: его оставили ради фильтров и запросов по
-    # продукту, ставит его `save` из списка.
+    # продукту, ставит его `save` из списка. У безанкора списка нет (ADR-086).
     anchor_list = models.ForeignKey(
         AnchorList,
         models.PROTECT,
         verbose_name="список анкоров",
         related_name="keywords",
         db_index=False,
+        null=True,
+        blank=True,
     )
     keyword = models.TextField("ключ")
     target_url = models.TextField("целевая страница")
@@ -142,6 +156,14 @@ class Keyword(models.Model):
     # Доля внутри своей группы, %: у безанкорного — из листа «Распределение
     # безанкорки» (Convertio — 56,86). У ключа пусто: его доля — от типа страницы.
     share = models.DecimalField("доля, %", max_digits=5, decimal_places=2, null=True, blank=True)
+    # Язык безанкора (ADR-086), ISO 639-1: de, pt. Есть у каждого безанкора, у
+    # ключа пусто. Безанкор выбирается в размещении любого региона.
+    language = models.TextField(
+        "язык безанкора",
+        null=True,
+        blank=True,
+        help_text="Код языка: de, pt. Только у безанкора — его ставят из любого региона.",
+    )
 
     class Meta:
         db_table = "keywords"
@@ -152,6 +174,26 @@ class Keyword(models.Model):
                 fields=["anchor_list", "keyword"],
                 name="keywords_anchor_list_id_keyword_key",
                 violation_error_message="Такой анкор в этом списке уже есть.",
+            ),
+            # «Convertio» на немецком и на французском — разные безанкоры продукта.
+            models.UniqueConstraint(
+                fields=["product", "keyword", "language"],
+                condition=models.Q(anchor_list__isnull=True),
+                name="keywords_naked_product_keyword_language_key",
+                violation_error_message="Такой безанкор на этом языке уже есть.",
+            ),
+            # Ключ — в списке и без языка; безанкор — без списка и с языком.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        anchor_list__isnull=False,
+                        language__isnull=True,
+                    )
+                    & (models.Q(anchor_type__isnull=True) | ~models.Q(anchor_type__in=NAKED))
+                )
+                | models.Q(anchor_list__isnull=True, language__isnull=False, anchor_type__in=NAKED),
+                name="keywords_naked_language_no_list",
+                violation_error_message="Безанкор — без списка и с языком, ключ — в списке.",
             ),
         ]
         indexes: ClassVar[list[models.Index]] = [
@@ -164,13 +206,34 @@ class Keyword(models.Model):
         return self.keyword
 
     def save(self, *args: Any, **kwargs: Any) -> None:
-        # Список не указан — основной список продукта: так анкор заводят импорт
-        # таблицы, форма ключа и всё, что было до регионов (ADR-075).
-        if self.anchor_list_id is None:
-            self.anchor_list = AnchorList.ensure_main(self.product_id)
-        elif self.product_id is None:
-            self.product_id = self.anchor_list.product_id
+        self.normalize()
+        if self.is_naked and self.language is None:
+            self.language = DEFAULT_LANGUAGE
         super().save(*args, **kwargs)
+
+    def clean(self) -> None:
+        super().clean()
+        self.normalize()
+        if self.is_naked and self.language is None:
+            raise ValidationError({"language": "У безанкора выберите язык."})
+
+    def normalize(self) -> None:
+        """Ключ — в списке и без языка, безанкор — без списка (ADR-086).
+
+        Список у ключа не указан — основной список продукта: так анкор заводят
+        импорт таблицы, форма ключа и всё, что было до регионов (ADR-075).
+        Безанкор стал ключом (сменили вид) — тоже в основной список.
+        """
+        # Пустое поле формы — языка нет (NULL), а не язык «».
+        self.language = (self.language or "").strip().lower() or None
+        if self.anchor_list_id is not None and self.product_id is None:
+            self.product_id = self.anchor_list.product_id
+        if self.is_naked:
+            self.anchor_list = None
+            return
+        self.language = None
+        if self.anchor_list_id is None and self.product_id is not None:
+            self.anchor_list = AnchorList.ensure_main(self.product_id)
 
     @property
     def is_naked(self) -> bool:
@@ -316,6 +379,7 @@ class KeywordCoverage(models.Model):
         verbose_name="список анкоров",
         related_name="+",
         db_constraint=False,
+        null=True,
     )
     keyword = models.TextField("анкор")
     tool = models.TextField("раздел сайта", null=True)
@@ -328,6 +392,7 @@ class KeywordCoverage(models.Model):
     page_type = models.TextField("тип страницы", null=True)
     anchor_type = models.TextField("тип анкора", null=True)
     is_active = models.BooleanField("активен", default=True)
+    language = models.TextField("язык безанкора", null=True)
     share = models.DecimalField("доля, %", max_digits=5, decimal_places=2, null=True)
 
     class Meta:
@@ -338,3 +403,16 @@ class KeywordCoverage(models.Model):
 
     def __str__(self) -> str:
         return self.keyword
+
+
+class NakedCoverage(KeywordCoverage):
+    """Безанкор продукта с покрытием — страница «Безанкоры» (ADR-086).
+
+    Те же строки `v_keyword_coverage`, только безанкоры: без списка, с языком.
+    Размещено и ждут — по всем размещениям продукта, любого региона.
+    """
+
+    class Meta:
+        proxy = True
+        verbose_name = "безанкор"
+        verbose_name_plural = "безанкоры"

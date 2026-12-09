@@ -1,5 +1,6 @@
 -- ============================================================
 -- Система автоматизации линкбилдинга — схема PostgreSQL 16
+-- Версия 1.39 от 09.12.2026 — безанкор на языке сайта продукта, без списка страны (ADR-086)
 -- Версия 1.38 от 16.11.2026 — страна площадки из каталога продавца, фильтр в «Площадках» (ADR-082)
 -- Версия 1.37 от 16.11.2026 — индексы на ссылки sites.price_id и upload_items: отмена загрузки не упирается в таймаут (ADR-060)
 -- Версия 1.36 от 09.11.2026 — журнал загрузки помнит записанное: отмена видит правки после загрузки (ADR-060)
@@ -604,7 +605,7 @@ CREATE TABLE collaborator_deals (
 CREATE TABLE keywords (
     id           bigserial PRIMARY KEY,
     product_id   bigint NOT NULL REFERENCES products(id),
-    anchor_list_id bigint NOT NULL REFERENCES anchor_lists(id), -- регион (ADR-075); продукт — тот же
+    anchor_list_id bigint REFERENCES anchor_lists(id), -- регион ключа (ADR-075); у безанкора пусто (ADR-086)
     keyword      text NOT NULL,
     target_url   text NOT NULL,
     volume       integer,
@@ -614,9 +615,22 @@ CREATE TABLE keywords (
     anchor_type  anchor_type,
     is_active    boolean NOT NULL DEFAULT true,
     share        numeric(5,2),              -- доля внутри группы, %: у безанкорного — из листа безанкорки
-    UNIQUE (anchor_list_id, keyword)            -- «convert» есть и у США, и у Бразилии
+    language     text,                      -- язык безанкора, ISO 639-1: de, pt; у ключа пусто (ADR-086)
+    -- «convert» есть и у США, и у Бразилии — ключи разных списков
+    UNIQUE (anchor_list_id, keyword),
+    -- ключ — в списке и без языка; безанкор — без списка и с языком
+    CONSTRAINT keywords_naked_language_no_list CHECK (
+        (anchor_list_id IS NOT NULL AND language IS NULL
+         AND (anchor_type IS NULL
+              OR NOT (anchor_type IN ('branded', 'url', 'generic') AND anchor_type IS NOT NULL)))
+        OR (anchor_list_id IS NULL AND anchor_type IN ('branded', 'url', 'generic')
+            AND language IS NOT NULL)
+    )
 );
 CREATE INDEX idx_keywords_tool ON keywords(tool) WHERE is_active;
+-- «Convertio» на de и на fr — разные безанкоры продукта
+CREATE UNIQUE INDEX keywords_naked_product_keyword_language_key
+    ON keywords(product_id, keyword, language) WHERE anchor_list_id IS NULL;
 
 -- Целевые доли анкоров продукта (ADR-059), проценты: 15 — это 15%.
 -- Тип страниц: доля ссылок на страницы типа и как делить их внутри типа.
@@ -1231,9 +1245,10 @@ SELECT
     k.anchor_type::text AS anchor_type,
     k.share,
     k.is_active,
-    k.anchor_list_id
+    k.anchor_list_id,
+    k.language
 FROM keywords k
-JOIN anchor_lists al ON al.id = k.anchor_list_id
+LEFT JOIN anchor_lists al ON al.id = k.anchor_list_id
 LEFT JOIN placement_links pl ON pl.keyword_id = k.id
 LEFT JOIN placements p ON p.id = pl.placement_id
 GROUP BY k.id, al.id;

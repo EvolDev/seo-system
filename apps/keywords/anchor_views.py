@@ -27,6 +27,7 @@ from apps.content.domain_settings import anchor_recommend
 from apps.keywords import matching, regions
 from apps.keywords.anchors import Anchor, TypeStat, overview, pct_text, recommend
 from apps.keywords.models import (
+    DEFAULT_LANGUAGE,
     DEFAULT_REGION,
     NAKED_TYPES,
     AnchorList,
@@ -35,8 +36,10 @@ from apps.keywords.models import (
     Keyword,
     PageTypeShare,
 )
+from apps.placements.models import Placement, PlacementLink, PlacementStatus
 from apps.sites import countries
-from apps.sites.languages import top_geo_of
+from apps.sites.display import domain_tools_html
+from apps.sites.languages import LANGUAGE_NAMES, country_language, language_name, top_geo_of
 from apps.sites.models import Product, Site
 
 MAX_KEYWORD = 200
@@ -83,8 +86,6 @@ def page_context(
                 "selected": item == anchor_list,
             }
         )
-    naked = [a for a in data.anchors if a.is_naked]
-    naked_links = sum(a.links for a in naked)
     keys = [a for a in data.anchors if not a.is_naked]
     targets = [t.target for t in data.types if t.target is not None]
     target_sum = sum(targets, Decimal(0))
@@ -102,24 +103,15 @@ def page_context(
             "inactive_url": request.path + "?" + inactive_query.urlencode(),
             "data": data,
             "keys": len(keys),
-            "naked_count": len(naked),
+            "naked_links": sum(a.links for a in data.anchors if a.is_naked),
             "types": _type_rows(data.types),
             "by_key": sum(t.kinds.by_key for t in data.types),
             "kind_unknown": sum(t.kinds.unknown for t in data.types),
             "target_sum": pct_text(target_sum) if targets else "",
             "target_sum_ok": not targets or target_sum == PCT_MAX,
-            "naked": [
-                {
-                    "anchor": a,
-                    "share": _input(a.share),
-                    "fact": pct_text(_percent(a.links, naked_links)),
-                    "links": a.links,
-                }
-                for a in sorted(naked, key=lambda a: (-(a.share or 0), a.keyword))
-            ],
-            "naked_sum": pct_text(sum((a.share or Decimal(0) for a in naked), Decimal(0)))
-            if naked
-            else "",
+            # Безанкоры — своя страница по языкам (ADR-086).
+            "naked_url": reverse("admin:keywords_nakedcoverage_changelist")
+            + f"?product={product.pk}",
             "countries": _country_rows(product, country_rows),
             "country_sum": pct_text(country_sum) if country_rows else "",
             "country_sum_ok": not country_rows or country_sum == PCT_MAX,
@@ -290,7 +282,9 @@ def dialog_context(
 def quick_add_view(request: HttpRequest) -> JsonResponse:
     """Новый анкор продукта из окна: анкор, куда ведёт и, если знают, тип страницы.
 
-    Такой анкор уже есть (без учёта регистра) — отдаём его: окно его и выберет.
+    С языком (`language`, окно «Безанкоров») — безанкор этого языка (ADR-086).
+    Без языка — ключ списка; бренд или адрес по тексту — безанкор языка страны
+    списка. Такой анкор уже есть (без учёта регистра) — отдаём его: окно его и выберет.
     """
     if not request.user.has_perm("keywords.add_keyword"):
         return JsonResponse({"ok": False, "message": "Нет прав добавлять анкоры."})
@@ -305,48 +299,59 @@ def quick_add_view(request: HttpRequest) -> JsonResponse:
     text = " ".join((request.POST.get("keyword") or "").split())
     url = (request.POST.get("target_url") or "").strip()
     page_type = " ".join((request.POST.get("page_type") or "").split()) or None
+    language = (request.POST.get("language") or "").strip().lower() or None
+    if language is not None and language not in LANGUAGE_NAMES:
+        return JsonResponse({"ok": False, "message": "Выберите язык безанкора."})
     if not text:
         return JsonResponse({"ok": False, "message": "Впишите анкор."})
     if len(text) > MAX_KEYWORD:
         return JsonResponse({"ok": False, "message": f"Анкор длиннее {MAX_KEYWORD} знаков."})
-    found = (
-        Keyword.objects.annotate(text=Lower("keyword"))
-        .filter(anchor_list=anchor_list, text=text.lower())
-        .first()
-        if anchor_list is not None
-        else None
+    kind = matching.naked_type(text, product.name, product.domain)
+    naked = language is not None or kind != AnchorType.GENERIC
+    if naked and language is None:
+        country = anchor_list.country if anchor_list is not None else DEFAULT_REGION
+        language = country_language(country) or DEFAULT_LANGUAGE
+    same = Keyword.objects.annotate(text=Lower("keyword")).filter(
+        product=product, text=text.lower()
     )
-    if found is not None and anchor_list is not None:
+    if naked:
+        found = same.filter(anchor_list__isnull=True, language=language).first()
+        where = f"безанкорах «{language_name(language or '')}»"
+    else:
+        found = same.filter(anchor_list=anchor_list).first() if anchor_list is not None else None
+        where = f"списке «{anchor_list.region_name}»" if anchor_list is not None else ""
+    if found is not None:
         if not found.is_active:
             found.is_active = True
             found.save(update_fields=["is_active"])
-        where = anchor_list.region_name
         return JsonResponse(
             {**anchor_json(found), "ok": True, "existing": True,
-             "message": f"Анкор «{found.keyword}» уже есть в списке «{where}» — выбран он."}
+             "message": f"Анкор «{found.keyword}» уже есть в {where} — выбран он."}
         )  # fmt: skip
     if not url.startswith(("http://", "https://")) or len(url) > MAX_URL or " " in url:
         return JsonResponse({"ok": False, "message": "Впишите адрес страницы целиком: https://…"})
-    from apps.sites.uploads.anchors import naked_type
-
-    kind = naked_type(text, product)
     try:
         with transaction.atomic():
-            anchor_list = anchor_list or AnchorList.ensure_main(product.pk)
+            if not naked:
+                anchor_list = anchor_list or AnchorList.ensure_main(product.pk)
             keyword = Keyword.objects.create(
                 product=product,
-                anchor_list=anchor_list,
+                anchor_list=None if naked else anchor_list,
                 keyword=text,
                 target_url=url,
                 page_type=page_type,
-                anchor_type=kind if kind != AnchorType.GENERIC else AnchorType.EXACT,
+                anchor_type=kind if naked else AnchorType.EXACT,
+                language=language if naked else None,
             )
     except IntegrityError:
         return JsonResponse({"ok": False, "message": f"Анкор «{text}» уже есть."})
-    where = anchor_list.region_name
+    if naked:
+        where = f"безанкоры «{language_name(keyword.language or '')}»"
+    else:
+        where = f"список «{keyword.anchor_list.region_name if keyword.anchor_list else ''}»"
     return JsonResponse(
         {**anchor_json(keyword), "ok": True, "existing": False,
-         "message": f"Анкор «{keyword.keyword}» добавлен в список «{where}»."}
+         "message": f"Анкор «{keyword.keyword}» добавлен в {where}."}
     )  # fmt: skip
 
 
@@ -357,8 +362,10 @@ def anchor_json(keyword: Keyword) -> dict[str, Any]:
         "url": keyword.target_url,
         "page_type": keyword.page_type or "",
         "product": keyword.product_id,
-        "list": keyword.anchor_list_id,
+        "list": keyword.anchor_list_id or "",
         "naked": keyword.anchor_type in NAKED_TYPES,
+        "language": keyword.language or "",
+        "language_name": language_name(keyword.language) if keyword.language else "",
     }
 
 
@@ -393,6 +400,13 @@ def match_view(request: HttpRequest) -> JsonResponse:
         else found.keyword
     )
     kind = matching.kind(text or base.keyword, base.keyword, base.anchor_type) if base else None
+    if base is not None and kind is None:
+        # Ключ выбран, а во фразе его нет — как в форме: разбавленная (ADR-086).
+        kind = (
+            AnchorType(base.anchor_type)
+            if base.is_naked and base.anchor_type
+            else AnchorType.DILUTED
+        )
     return JsonResponse(
         {
             "ok": True,
@@ -499,7 +513,12 @@ def summary_context(
     data = overview(product.pk, current)
     rules = anchor_recommend(product.pk)
     picks = recommend(
-        data.anchors, data.shares, limit=rules.limit, skip_top=rules.skip_top, exclude=exclude
+        data.anchors,
+        data.shares,
+        limit=rules.limit,
+        skip_top=rules.skip_top,
+        exclude=exclude,
+        language=data.language,
     )
     anchors_url = reverse("admin:keywords_keywordcoverage_changelist") + f"?product={product.pk}"
     if current is not None:
@@ -578,3 +597,71 @@ def activity_view(request: HttpRequest, keyword_id: int) -> HttpResponse:
     ):
         target = fallback
     return HttpResponseRedirect(target)
+
+
+# Ссылки, которые считаются в «Размещено» и «Ждут».
+WAITING = (PlacementStatus.IN_WORK, PlacementStatus.ORDERED, PlacementStatus.WRITING)
+COUNTED = (PlacementStatus.PLACED, *WAITING)
+
+
+def link_kind(link: PlacementLink, keyword: Keyword) -> tuple[str, bool]:
+    """Вид ссылки словами и записан ли он у самой ссылки. У старых ссылок вида
+    нет — в долях берётся вид анкора, его и показываем с пометкой."""
+    kind = link.anchor_type or keyword.anchor_type or AnchorType.EXACT
+    label = AnchorType(kind).label
+    if kind in NAKED_TYPES:
+        label = f"Безанкор · {label.lower()}"
+    return label, bool(link.anchor_type)
+
+
+def links_view(request: HttpRequest, keyword_id: int) -> TemplateResponse:
+    """Ссылки анкора на месте таблицы «Анкоров» и «Безанкоров»: площадка, статус,
+    вид, текст, регион. Ждущие первыми, свежие сверху; «← Назад» — обратно."""
+    keyword = get_object_or_404(Keyword, pk=keyword_id)
+    links = list(
+        PlacementLink.objects.filter(keyword=keyword, placement__status__in=COUNTED)
+        .select_related("placement__site")
+        .order_by("-placement__created_at", "-pk")
+    )
+    placements = list({link.placement_id: link.placement for link in links}.values())
+    lists = regions.effective_choices(placements)
+    rows = []
+    for link in links:
+        placement: Placement = link.placement
+        choice = lists.get(placement.pk)
+        region = regions.known_region(choice) if choice is not None else None
+        waiting = placement.status in WAITING
+        kind, recorded = link_kind(link, keyword)
+        rows.append(
+            {
+                "waiting": waiting,
+                "domain": placement.site.domain,
+                "tools": domain_tools_html(placement.site.domain),
+                "url": reverse("admin:placements_placement_change", args=[placement.pk]),
+                "status": PlacementStatus(placement.status).label,
+                "kind": kind,
+                "kind_recorded": recorded,
+                "text": link.anchor,
+                "region": countries.name(region) if region else "",
+                "flag": countries.flag_html(region) if region else "",
+                "date": placement.published_at if not waiting else placement.created_at,
+            }
+        )
+    rows.sort(key=lambda row: not row["waiting"])
+    placed = sum(1 for row in rows if not row["waiting"])
+    where = (
+        language_name(keyword.language or "")
+        if keyword.anchor_list_id is None
+        else AnchorType(keyword.anchor_type or AnchorType.EXACT).label
+    )
+    return TemplateResponse(
+        request,
+        "admin/keywords/anchor_links.html",
+        {
+            "keyword": keyword,
+            "where": where,
+            "rows": rows,
+            "placed": placed,
+            "waiting": len(rows) - placed,
+        },
+    )

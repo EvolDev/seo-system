@@ -301,3 +301,25 @@ body.admin-interface .seo-anchor-dialog select { width: 100%; box-sizing: border
 
 /* Окно «Новый анкор»: список анкоров — тот же выбор с флагами, во всю ширину поля. */
 .seo-country.seo-anchor-dialog-list { display: block; width: 100%; }
+
+/* «Язык» у ссылки — только при виде «Без анкора» (ADR-086, seo/anchors.js).
+   Правило браузера [hidden] слабее display у строк формы админки. */
+.inline-related .form-row.field-language[hidden] { display: none; }
+
+/* «Безанкорка → По языкам» на странице «Анкоры» (ADR-086). */
+.seo-anchors-subhead { margin: 14px 0 6px; font-size: 13px; font-weight: 600; }
+.seo-anchors-subhead .seo-sub { font-weight: 400; margin-left: 6px; }
+
+/* «Анкоры» и «Безанкоры»: строка со ссылками открывает их, строка языка — язык.
+   Подсветка — заметнее полос таблицы и не как у отмеченной строки (--selected-row). */
+[data-naked-page] tr[data-href],
+body:has([data-anchor-links-pane]) #result_list tbody tr:has([data-anchor-links]) { cursor: pointer; }
+[data-naked-page] tr[data-href]:hover td,
+body:has([data-anchor-links-pane]) #result_list tbody tr:has([data-anchor-links]):hover td {
+  background: color-mix(in srgb, var(--link-fg, #447e9b) 12%, var(--body-bg, #fff));
+}
+.seo-anchor-links-head { display: flex; align-items: center; gap: 12px; margin: 8px 0 12px; }
+.seo-anchor-links-head h3 { margin: 0; }
+.seo-anchor-links .seo-domain-tools { margin-left: 4px; }
+/* Пока открыты ссылки анкора, таблица скрыта: у #changelist свой display. */
+#changelist[hidden], [data-anchors-page] [hidden] { display: none !important; }
