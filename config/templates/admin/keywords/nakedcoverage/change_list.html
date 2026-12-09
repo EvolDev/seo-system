@@ -2,7 +2,7 @@
 {% comment %}
 «Безанкоры» продукта (ADR-086): над списком — выбор языка, кнопки и сводка
 (admin/keywords/naked_head.html). Строка открывает безанкор панелью справа по
-имени, «Где стоят ▸» и щелчок по строке — его ссылки на месте таблицы.
+имени, число Placed или Waiting — его ссылки на месте таблицы.
 {% endcomment %}
 {% block object-tools %}
   {% if naked_page %}{% include "admin/keywords/naked_head.html" with page=naked_page %}{% endif %}

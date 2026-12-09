@@ -14,18 +14,19 @@ from django.contrib import admin
 from django.db.models import QuerySet, Sum
 from django.http import HttpRequest, HttpResponse
 from django.template.loader import render_to_string
-from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
 
 from apps.keywords import naked_views
 from apps.keywords.admin import (
+    PLACED,
+    WAITING,
     ActivityFilter,
     CoverageFilter,
     KeywordCoverageAdmin,
     _activity_column,
-    _count_html,
     anchors_product,
+    links_count_html,
 )
 from apps.keywords.anchors import pct_text
 from apps.keywords.models import AnchorType, KeywordCoverage, NakedCoverage
@@ -134,7 +135,6 @@ class NakedCoverageAdmin(RecordAdmin):
             "placed_cell",
             "waiting_cell",
             _fact_column(request),
-            "links_cell",
         ]
         return columns
 
@@ -150,22 +150,11 @@ class NakedCoverageAdmin(RecordAdmin):
 
     @admin.display(description="Placed", ordering="-links_placed")
     def placed_cell(self, obj: KeywordCoverage) -> SafeString:
-        return _count_html(obj.links_placed, "seo-anchor-placed")
+        return links_count_html(obj.pk, obj.links_placed, PLACED)
 
     @admin.display(description="Waiting", ordering="-links_waiting")
     def waiting_cell(self, obj: KeywordCoverage) -> SafeString:
-        return _count_html(obj.links_waiting, "seo-anchor-waiting")
-
-    @admin.display(description="ссылки")
-    def links_cell(self, obj: KeywordCoverage) -> SafeString | str:
-        if not obj.links_placed and not obj.links_waiting:
-            return ""
-        url = reverse("admin:keywords_anchor_links", args=[obj.pk])
-        return format_html(
-            '<button type="button" class="seo-btn seo-btn-small" data-anchor-links="{}"'
-            " data-no-panel>Где стоят ▸</button>",
-            url,
-        )
+        return links_count_html(obj.pk, obj.links_waiting, WAITING)
 
     def changelist_view(
         self, request: HttpRequest, extra_context: dict[str, Any] | None = None

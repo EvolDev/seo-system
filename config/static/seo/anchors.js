@@ -870,7 +870,8 @@
 
   var linksScroll = 0;
 
-  // Ссылки анкора на «Анкорах» и «Безанкорах»: на место таблицы, «← Назад» — обратно.
+  // Ссылки анкора на «Анкорах» и «Безанкорах» по щелчку на число Placed / Waiting:
+  // на место таблицы, «← Назад» — обратно.
   function linksParts() {
     var page = document.querySelector("[data-anchors-page]");
     if (!page) return null;
@@ -941,18 +942,10 @@
       hideAnchorLinks();
       return;
     }
-    var row = target.closest("[data-naked-page] tr[data-href]") ||
-      (document.querySelector("[data-anchors-page] [data-anchor-links-pane]")
-        ? target.closest("#result_list tbody tr")
-        : null);
+    var row = target.closest("[data-naked-page] tr[data-href]");
     if (row && plainRowClick(target)) {
-      if (row.dataset.href) {
-        if (window.seoNav && window.seoNav.enabled) window.seoNav.visit(row.dataset.href);
-        else window.location.href = row.dataset.href;
-        return;
-      }
-      var button = row.querySelector("[data-anchor-links]");
-      if (button) showAnchorLinks(button.dataset.anchorLinks);
+      if (window.seoNav && window.seoNav.enabled) window.seoNav.visit(row.dataset.href);
+      else window.location.href = row.dataset.href;
       return;
     }
     var dialog = target.closest("[data-anchor-dialog]");

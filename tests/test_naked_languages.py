@@ -460,7 +460,12 @@ def test_key_links_show_kind(
     assert kinds == {"a.com": ("Разбавленный", True), "b.com": ("Прямой", False)}
     assert "Прямой?" in page.content.decode()
     anchors = admin_client.get(PAGE, {"product": str(convertio.pk)}).content.decode()
-    assert "data-anchor-links-pane" in anchors and "Где стоят ▸" in anchors
+    assert "data-anchor-links-pane" in anchors and "Где стоят" not in anchors
+    url = reverse("admin:keywords_anchor_links", args=[mp3.pk])
+    assert f'data-anchor-links="{url}?status=placed"' in anchors
+    placed = admin_client.get(url, {"status": "placed"})
+    assert [row["domain"] for row in placed.context["rows"]] == ["b.com", "a.com"]
+    assert admin_client.get(url, {"status": "waiting"}).context["rows"] == []
 
 
 def test_naked_page_in_menu_after_anchors(admin_client: Client) -> None:

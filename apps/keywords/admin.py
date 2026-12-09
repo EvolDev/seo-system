@@ -380,7 +380,7 @@ class KeywordCoverageAdmin(RecordAdmin):
         ]
         dates = position_dates(request)
         columns += [_position_column(index, date) for index, date in enumerate(dates)]
-        columns += ["tool", "page_type", "kind_cell", "links_cell"]
+        columns += ["tool", "page_type", "kind_cell"]
         return columns
 
     @admin.display(description="анкор", ordering="keyword")
@@ -412,23 +412,11 @@ class KeywordCoverageAdmin(RecordAdmin):
 
     @admin.display(description="Placed", ordering="-links_placed")
     def placed_cell(self, obj: KeywordCoverage) -> SafeString:
-        return _count_html(obj.links_placed, "seo-anchor-placed")
+        return links_count_html(obj.pk, obj.links_placed, PLACED)
 
     @admin.display(description="Waiting", ordering="-links_waiting")
     def waiting_cell(self, obj: KeywordCoverage) -> SafeString:
-        return _count_html(obj.links_waiting, "seo-anchor-waiting")
-
-    @admin.display(description="ссылки")
-    def links_cell(self, obj: KeywordCoverage) -> SafeString | str:
-        """«Где стоят ▸» — ссылки анкора на месте таблицы (seo/anchors.js)."""
-        if not obj.links_placed and not obj.links_waiting:
-            return ""
-        url = reverse("admin:keywords_anchor_links", args=[obj.pk])
-        return format_html(
-            '<button type="button" class="seo-btn seo-btn-small" data-anchor-links="{}"'
-            " data-no-panel>Где стоят ▸</button>",
-            url,
-        )
+        return links_count_html(obj.pk, obj.links_waiting, WAITING)
 
     @admin.display(description="вид", ordering="anchor_type")
     def kind_cell(self, obj: KeywordCoverage) -> SafeString | str:
@@ -561,10 +549,28 @@ def _number(value: int | None) -> str:
     return "" if value is None else f"{value:,}".replace(",", " ")
 
 
-def _count_html(value: int, css: str) -> SafeString:
+# Какие ссылки показать по щелчку на число: размещённые или ждущие.
+PLACED = "placed"
+WAITING = "waiting"
+_COUNT_CSS = {PLACED: "seo-anchor-placed", WAITING: "seo-anchor-waiting"}
+_COUNT_TITLE = {PLACED: "Где размещено", WAITING: "Где ждут"}
+
+
+def links_count_html(keyword_id: int, value: int, which: str) -> SafeString:
+    """Число ссылок анкора; щелчок показывает эти ссылки на месте таблицы
+    (seo/anchors.js, `anchor_views.links_view`)."""
     if not value:
         return format_html('<span class="seo-anchor-zero">{}</span>', "—")
-    return format_html('<span class="{}">{}</span>', css, value)
+    url = reverse("admin:keywords_anchor_links", args=[keyword_id])
+    return format_html(
+        '<button type="button" class="seo-anchor-count {}" data-anchor-links="{}?status={}"'
+        ' title="{}" data-no-panel>{}</button>',
+        _COUNT_CSS[which],
+        url,
+        which,
+        _COUNT_TITLE[which],
+        value,
+    )
 
 
 def _pct(value: Decimal | None) -> str:

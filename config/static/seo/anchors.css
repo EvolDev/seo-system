@@ -310,13 +310,21 @@ body.admin-interface .seo-anchor-dialog select { width: 100%; box-sizing: border
 .seo-anchors-subhead { margin: 14px 0 6px; font-size: 13px; font-weight: 600; }
 .seo-anchors-subhead .seo-sub { font-weight: 400; margin-left: 6px; }
 
-/* «Анкоры» и «Безанкоры»: строка со ссылками открывает их, строка языка — язык.
-   Подсветка — заметнее полос таблицы и не как у отмеченной строки (--selected-row). */
-[data-naked-page] tr[data-href],
-body:has([data-anchor-links-pane]) #result_list tbody tr:has([data-anchor-links]) { cursor: pointer; }
-[data-naked-page] tr[data-href]:hover td,
-body:has([data-anchor-links-pane]) #result_list tbody tr:has([data-anchor-links]):hover td {
+/* «Безанкоры»: строка сводки открывает язык. Подсветка — заметнее полос таблицы
+   и не как у отмеченной строки (--selected-row). */
+[data-naked-page] tr[data-href] { cursor: pointer; }
+[data-naked-page] tr[data-href]:hover td {
   background: color-mix(in srgb, var(--link-fg, #447e9b) 12%, var(--body-bg, #fff));
+}
+/* Число Placed / Waiting — кнопка: подчёркнуто, под мышью — плашка. */
+.seo-anchor-count {
+  font: inherit; font-weight: 600; background: none; border: 0; border-radius: 4px;
+  padding: 1px 6px; margin: -1px -6px; cursor: pointer;
+  text-decoration: underline dotted; text-underline-offset: 3px;
+}
+.seo-anchor-count:hover, .seo-anchor-count:focus-visible {
+  text-decoration-style: solid;
+  background: color-mix(in srgb, currentColor 14%, transparent);
 }
 .seo-anchor-links-head { display: flex; align-items: center; gap: 12px; margin: 8px 0 12px; }
 .seo-anchor-links-head h3 { margin: 0; }

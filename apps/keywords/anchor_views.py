@@ -615,11 +615,15 @@ def link_kind(link: PlacementLink, keyword: Keyword) -> tuple[str, bool]:
 
 
 def links_view(request: HttpRequest, keyword_id: int) -> TemplateResponse:
-    """Ссылки анкора на месте таблицы «Анкоров» и «Безанкоров»: площадка, статус,
-    вид, текст, регион. Ждущие первыми, свежие сверху; «← Назад» — обратно."""
+    """Ссылки анкора на месте таблицы «Анкоров» и «Безанкоров» — по щелчку на число
+    Placed или Waiting: площадка, статус, вид, текст, регион. `status` — какие:
+    `placed`, `waiting`, без него — все, ждущие первыми. «← Назад» — обратно."""
     keyword = get_object_or_404(Keyword, pk=keyword_id)
+    shown = {"placed": (PlacementStatus.PLACED,), "waiting": WAITING}.get(
+        request.GET.get("status", ""), COUNTED
+    )
     links = list(
-        PlacementLink.objects.filter(keyword=keyword, placement__status__in=COUNTED)
+        PlacementLink.objects.filter(keyword=keyword, placement__status__in=shown)
         .select_related("placement__site")
         .order_by("-placement__created_at", "-pk")
     )
@@ -663,5 +667,6 @@ def links_view(request: HttpRequest, keyword_id: int) -> TemplateResponse:
             "rows": rows,
             "placed": placed,
             "waiting": len(rows) - placed,
+            "status": request.GET.get("status", ""),
         },
     )

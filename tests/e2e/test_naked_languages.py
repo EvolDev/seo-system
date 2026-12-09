@@ -125,11 +125,15 @@ def test_naked_page_language_and_links(
     expect(rows).to_have_count(2)
 
     row = rows.filter(has_text="hier")
-    row.locator("td").last.click()
+    # Щелчок по строке ничего не открывает — только число.
+    row.locator("td.field-kind_cell").click()
+    expect(page.locator("[data-anchor-links-pane]")).to_be_hidden()
+    row.locator("td.field-placed_cell [data-anchor-links]").click()
     pane = page.locator("[data-anchor-links-pane]")
     expect(pane).to_be_visible()
     expect(pane).to_contain_text("vecernji.hr")
     expect(pane).to_contain_text("размещено 1")
+    expect(pane).not_to_contain_text("ждут")
     expect(page.locator("#changelist")).to_be_hidden()
 
     pane.locator("[data-anchor-back]").click()
@@ -138,7 +142,7 @@ def test_naked_page_language_and_links(
     expect(rows).to_have_count(2)
 
 
-def test_anchor_page_row_shows_links_with_kind(
+def test_anchor_page_count_shows_links_with_kind(
     admin_page: Page, live_server: LiveServer, placement: Placement
 ) -> None:
     mp3 = Keyword.objects.get(keyword="mp4 to mp3")
@@ -155,18 +159,21 @@ def test_anchor_page_row_shows_links_with_kind(
     page.goto(f"{live_server.url}/admin/keywords/keywordcoverage/")
     rows = page.locator("#result_list tbody tr")
     row = rows.filter(has_text="mp4 to mp3")
-    # Строка со ссылками подсвечивается под мышью — видно, что на неё можно нажать.
-    cell = row.locator("td").last
-    before = cell.evaluate("node => getComputedStyle(node).backgroundColor")
-    cell.hover()
-    expect(cell).not_to_have_css("background-color", before)
-    expect(cell).to_have_css("cursor", "pointer")
-    cell.click()
+    expect(row).not_to_contain_text("Где стоят")
+    # Число Waiting — кнопка: рука и плашка под мышью.
+    count = row.locator("td.field-waiting_cell [data-anchor-links]")
+    expect(count).to_have_text("1")
+    expect(count).to_have_css("cursor", "pointer")
+    before = count.evaluate("node => getComputedStyle(node).backgroundColor")
+    count.hover()
+    expect(count).not_to_have_css("background-color", before)
+    count.click()
     pane = page.locator("[data-anchor-links-pane]")
     expect(pane).to_be_visible()
     expect(pane).to_contain_text("Разбавленный")
     expect(pane).to_contain_text("fast mp4 to mp3 tool")
     expect(pane).to_contain_text("ждут 1")
+    expect(pane).not_to_contain_text("размещено")
     expect(page.locator("#changelist")).to_be_hidden()
     pane.locator("[data-anchor-back]").click()
     expect(pane).to_be_hidden()
