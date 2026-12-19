@@ -2,6 +2,8 @@
    кнопкой, у правого края. Галочки — разделами в колонки, кнопки — .seo-btn,
    внизу окна и видны при прокрутке. */
 .object-tools li.seo-export { position: relative; }
+/* Кнопкой в ряду кнопок шапки экрана (`{% export_tools cl inline=True %}`). */
+.seo-export-inline { position: relative; display: inline-flex; }
 .seo-export-menu {
   position: absolute;
   top: 2.4rem;

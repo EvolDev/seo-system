@@ -242,6 +242,22 @@ class TestSummary:
 
 
 class TestWrite:
+    def test_empty_status_without_article_is_order(self, clideo: Product) -> None:
+        # Заявка из файла: ни статуса, ни адреса статьи, ни даты — статьи ещё нет.
+        order = {"Target": "orderonly.com", "Source": "GoldWebSeo", "Итог цена": "50"}
+        dated = {"Target": "datedonly.com", "Дата размещения": "02.09.2026"}
+        upload = _write(_check(_upload(clideo, [order, dated])))
+        assert upload.summary is not None
+        assert (upload.summary["no_status"], upload.summary["no_status_ordered"]) == (2, 1)
+        placement = Placement.objects.get(site__domain="orderonly.com")
+        assert placement.status == PlacementStatus.ORDERED
+        assert placement.published_at is None
+        decision = ProductSite.objects.get(site=placement.site, product=clideo)
+        assert decision.status == SiteStatus.ORDERED
+        dated_placement = Placement.objects.get(site__domain="datedonly.com")
+        assert dated_placement.status == PlacementStatus.PLACED
+        assert dated_placement.published_at is not None
+
     def test_new_placements_and_everything_around(
         self, clideo: Product, convertio: Product, author: User
     ) -> None:
@@ -268,7 +284,7 @@ class TestWrite:
         assert placement.is_indexed is True
 
         vocal = Placement.objects.get(site__domain="vocal.media")
-        assert vocal.status == PlacementStatus.PLACED  # пустой статус — «Опубликовано»
+        assert vocal.status == PlacementStatus.PLACED  # пустой статус, но есть статья
         [link] = vocal.links.all()
         assert (link.anchor, link.target_url) == (
             "online video maker",
@@ -347,9 +363,10 @@ class TestWrite:
         with_url.refresh_from_db()
         assert with_url.seller == seller  # то же размещение, не второе
         fresh = Placement.objects.get(site__domain="fresh.com")
+        # Ни статуса, ни статьи, ни даты — заявка (19.12.2026).
         assert (fresh.article_url, fresh.status, fresh.seller) == (
             None,
-            PlacementStatus.PLACED,
+            PlacementStatus.ORDERED,
             seller,
         )
         assert Placement.objects.filter(product=clideo).count() == 2

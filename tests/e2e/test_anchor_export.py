@@ -101,3 +101,27 @@ def test_excel_filters_after_soft_navigation(
         ("audio 547", "https://convertio.co/wav-mp3/", 547, 1094),
     ]
     assert same_document(page)
+
+
+def test_export_window_like_the_table(
+    admin_page: Page, live_server: LiveServer, product: Product, tmp_path: Path
+) -> None:
+    """«Выгрузить ▾»: колонки таблицы по выбору, фильтр экрана, все страницы."""
+    page = admin_page
+    page.goto(f"{live_server.url}/admin/keywords/keywordcoverage/?product={product.pk}&tool=Audio")
+    mark(page)
+    page.locator(".seo-anchors-actions a", has_text="Выгрузить").click()
+    window = page.locator("[data-export-form]")
+    expect(window).to_be_visible()
+    expect(window.locator("[data-export-rows]")).to_have_text("Строки: все отобранные — 548")
+    window.locator("[data-export-all]").uncheck()
+    window.locator("input[name=columns][value=anchor]").check()
+    window.locator("input[name=columns][value=volume]").check()
+    with page.expect_download() as download_info:
+        window.locator("button", has_text="Excel").click()
+    path = tmp_path / "anchors.xlsx"
+    download_info.value.save_as(path)
+    rows = list(load_workbook(path)["Анкоры"].iter_rows(values_only=True))
+    assert rows[0] == ("Анкор", "Volume")
+    assert len(rows) == 1 + 548
+    assert same_document(page)

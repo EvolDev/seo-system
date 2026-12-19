@@ -3,8 +3,8 @@
 поведение — seo/export.js). Без скрипта кнопка — обычная ссылка: Excel со всеми
 отобранными строками и колонками, как запомнила сессия.
 {% endcomment %}
-<li class="seo-export" data-export>
-  <a href="{{ xlsx_url }}" class="seo-export-toggle" data-export-toggle aria-haspopup="true" aria-expanded="false" title="Выгрузить в Excel или CSV: выбрать колонки и строки">Выгрузить ▾</a>
+<{% if inline %}div{% else %}li{% endif %} class="seo-export{% if inline %} seo-export-inline{% endif %}" data-export>
+  <a href="{{ xlsx_url }}" class="{% if inline %}seo-btn {% endif %}seo-export-toggle" data-export-toggle aria-haspopup="true" aria-expanded="false" title="Выгрузить в Excel или CSV: выбрать колонки и строки">Выгрузить ▾</a>
   <form class="seo-export-menu" method="post" action="{{ xlsx_url }}" data-export-form data-xlsx="{{ xlsx_url }}" data-csv="{{ csv_url }}" data-total="{{ total }}" hidden>
     {% csrf_token %}
     <div class="seo-export-head">
@@ -29,4 +29,4 @@
       <span class="seo-export-note">Выбор колонок запоминается</span>
     </div>
   </form>
-</li>
+</{% if inline %}div{% else %}li{% endif %}>

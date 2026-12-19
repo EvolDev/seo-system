@@ -4,6 +4,8 @@
 типам страниц, безанкорка и страны (admin/keywords/anchors_head.html), кнопки
 «＋ Новый анкор» и «Загрузить файл анкоров». Список — лист «Распределение
 анкоров»: строка открывает анкор панелью справа.
+В ряду кнопок шапки — «Выгрузить ▾»: та же таблица в Excel или CSV, выбор колонок
+запоминается (apps/keywords/coverage_export.py).
 {% endcomment %}
 {% block object-tools %}
   {% if anchors_page %}{% include "admin/keywords/anchors_head.html" with page=anchors_page %}{% endif %}

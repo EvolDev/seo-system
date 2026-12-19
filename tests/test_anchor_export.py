@@ -20,7 +20,7 @@ from apps.workspace.products import choose_product
 pytestmark = pytest.mark.django_db
 PAGE = reverse("admin:keywords_keywordcoverage_changelist")
 COPY = reverse("admin:keywords_keywordcoverage_copy")
-EXCEL = reverse("admin:keywords_keywordcoverage_export")
+EXCEL = reverse("admin:keywords_keywordcoverage_transfer")
 
 
 @pytest.fixture

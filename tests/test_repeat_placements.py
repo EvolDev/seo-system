@@ -190,11 +190,12 @@ class TestCurrentAndDates:
         assert last is not None and last.pk not in (placed.pk, running.pk)
 
     def test_status_date_from_history(self, site: Site, convertio: Product) -> None:
+        # У «Пишется статья» своей даты нет — день смены из истории.
         placement = _new(site, convertio)
-        placement.status = PlacementStatus.ORDERED
+        placement.status = PlacementStatus.WRITING
         placement.save()
         changed = (
-            PlacementStatusChange.objects.filter(placement=placement, to_status="ordered")
+            PlacementStatusChange.objects.filter(placement=placement, to_status="writing")
             .values_list("changed_at", flat=True)
             .get()
         )
@@ -205,6 +206,21 @@ class TestCurrentAndDates:
         placement = _new(site, convertio, status=PlacementStatus.PLACED, published_at=published)
         PlacementStatusChange.objects.filter(placement=placement).delete()
         assert repeat.status_dates([placement])[placement.pk] == published
+
+    def test_imported_placed_shows_publication_day(self, site: Site, convertio: Product) -> None:
+        # Импорт заводит «Размещено» сегодня, история — день загрузки; фишке нужна публикация.
+        published = timezone.make_aware(dt.datetime(2025, 5, 12, 12, 0))
+        placement = _new(site, convertio, status=PlacementStatus.PLACED, published_at=published)
+        assert PlacementStatusChange.objects.filter(placement=placement).exists()
+        assert repeat.status_dates([placement])[placement.pk] == published
+
+    def test_ordered_shows_order_day(self, site: Site, convertio: Product) -> None:
+        ordered = timezone.make_aware(dt.datetime(2025, 3, 1, 12, 0))
+        placement = _new(site, convertio)
+        placement.status = PlacementStatus.ORDERED
+        placement.ordered_at = ordered
+        placement.save()
+        assert repeat.status_dates([placement])[placement.pk] == ordered
 
     def test_icon_opens_the_running_placement(self, site: Site, convertio: Product) -> None:
         # Значок у домена и «другие продукты» открывают идущее размещение, а не

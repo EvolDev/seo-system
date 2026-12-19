@@ -3,6 +3,8 @@
 «Безанкоры» продукта (ADR-086): над списком — выбор языка, кнопки и сводка
 (admin/keywords/naked_head.html). Строка открывает безанкор панелью справа по
 имени, число Placed или Waiting — его ссылки на месте таблицы.
+В ряду кнопок шапки — «Выгрузить ▾»: та же таблица в Excel или CSV, выбор колонок
+запоминается (apps/keywords/coverage_export.py).
 {% endcomment %}
 {% block object-tools %}
   {% if naked_page %}{% include "admin/keywords/naked_head.html" with page=naked_page %}{% endif %}

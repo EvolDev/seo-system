@@ -19,7 +19,9 @@ register = template.Library()
 
 
 @register.simple_tag(takes_context=True)
-def export_tools(context: template.Context, cl: Any) -> SafeString:
+def export_tools(context: template.Context, cl: Any, inline: bool = False) -> SafeString:
+    """Кнопка и окно; `inline` — кнопкой .seo-btn в ряду кнопок шапки экрана, а не
+    пунктом `object-tools` (у «Анкоров» и «Безанкоров» шапка над таблицей высокая)."""
     request = context["request"]
     model_admin = cl.model_admin
     if export.list_key(model_admin) == "placements_placement":
@@ -42,6 +44,7 @@ def export_tools(context: template.Context, cl: Any) -> SafeString:
             "groups": list(groups.items()),
             "all_checked": all(checked for items in groups.values() for _, checked in items),
             "total": cl.result_count,
+            "inline": inline,
         },
         request=request,
     )

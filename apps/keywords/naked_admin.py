@@ -6,18 +6,22 @@
 на месте (seo/anchors.js). Выбор языка запоминается, как регион в «Анкорах».
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Set
 from decimal import Decimal
 from typing import Any, ClassVar
 
 from django.contrib import admin
+from django.contrib.admin.views.main import ChangeList
 from django.db.models import QuerySet, Sum
 from django.http import HttpRequest, HttpResponse
 from django.template.loader import render_to_string
+from django.urls import URLPattern, path
+from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
+from django.views.decorators.http import require_http_methods
 
-from apps.keywords import naked_views
+from apps.keywords import coverage_export, naked_views
 from apps.keywords.admin import (
     PLACED,
     WAITING,
@@ -32,8 +36,10 @@ from apps.keywords.anchors import pct_text
 from apps.keywords.models import AnchorType, KeywordCoverage, NakedCoverage
 from apps.sites.admin import ProductFilter
 from apps.sites.languages import language_name
+from apps.sites.models import Product
 from apps.workspace.filters import remember, remembered
 from apps.workspace.saved_filters import screen_of
+from config import export
 from config.admin import RecordAdmin
 from config.assets import Css, Js
 
@@ -167,6 +173,51 @@ class NakedCoverageAdmin(RecordAdmin):
             context["title"] = f"Безанкоры {page['naked_page']['product'].name} · {name}"
         return super().changelist_view(request, context)
 
+    def get_changelist(self, request: HttpRequest, **kwargs: Any) -> type[ChangeList]:
+        if export.is_export(request):
+            return export.ExportChangeList
+        return super().get_changelist(request, **kwargs)
+
+    def get_urls(self) -> list[URLPattern]:
+        view = self.admin_site.admin_view
+        own = [
+            path(
+                "export/<str:fmt>/",
+                view(require_http_methods(["GET", "POST"])(self.export_view)),
+                name=export.url_name(self),
+            ),
+        ]
+        return own + super().get_urls()
+
+    def _export_layout(self, request: HttpRequest) -> list[Any]:
+        chosen, _ = naked_language(request)
+        return coverage_export.naked_layout(
+            with_language=chosen == naked_views.ALL, fact=lambda row: fact_value(request, row)
+        )
+
+    def export_choices(self, request: HttpRequest) -> list[export.Choice]:
+        """Галочки окна «Выгрузить ▾» (тег `export_tools`) — колонки таблицы."""
+        return coverage_export.choices(coverage_export.keys_of(self._export_layout(request)))
+
+    def export_view(self, request: HttpRequest, fmt: str) -> HttpResponse:
+        """Таблица «Безанкоров» в Excel или CSV: тот же отбор, все страницы."""
+        layout = self._export_layout(request)
+        chosen, _ = naked_language(request)
+
+        def build(
+            changelist: ChangeList, queryset: QuerySet[Any], wanted: Set[str]
+        ) -> tuple[list[export.Sheet], str]:
+            product = Product.objects.filter(pk=anchors_product(request) or 0).first()
+            language = "все языки" if chosen == naked_views.ALL else language_name(chosen)
+            name = (
+                f"Безанкоры {product.name if product else ''} {language}"
+                f" {timezone.localdate():%d.%m.%Y}"
+            )
+            sheet = coverage_export.sheet("Безанкоры", layout, queryset, wanted)
+            return [sheet], " ".join(name.split())
+
+        return export.export_view(self, request, fmt, self.export_choices(request), build)
+
 
 def _language_totals(request: HttpRequest) -> dict[str, int]:
     """Ссылок на активные безанкоры по языкам — знаменатель «факта» строки."""
@@ -214,13 +265,19 @@ def _share_column(request: HttpRequest) -> Any:
     return cell
 
 
+def fact_value(request: HttpRequest, obj: KeywordCoverage) -> Decimal | None:
+    """«Факт» строки: доля её ссылок среди ссылок на активные безанкоры языка, %."""
+    total = _language_totals(request).get(obj.language or "", 0)
+    if total == 0 or not obj.is_active:
+        return None
+    links = obj.links_placed + obj.links_waiting
+    return (Decimal(links) * 100 / Decimal(total)).quantize(Decimal("0.1"))
+
+
 def _fact_column(request: HttpRequest) -> Any:
     def cell(obj: KeywordCoverage) -> str:
-        total = _language_totals(request).get(obj.language or "", 0)
-        links = obj.links_placed + obj.links_waiting
-        if total == 0 or not obj.is_active:
-            return "—"
-        return pct_text((Decimal(links) * 100 / Decimal(total)).quantize(Decimal("0.1")))
+        value = fact_value(request, obj)
+        return "—" if value is None else pct_text(value)
 
     cell.short_description = "Факт"  # type: ignore[attr-defined]
     cell.__name__ = "fact_cell"

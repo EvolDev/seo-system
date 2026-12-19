@@ -1,4 +1,4 @@
-{% load l10n %}
+{% load l10n seo_export %}
 {% comment %}
 Шапка «Безанкоров» (ADR-086): контекст page — naked_views.page_context. Язык —
 выбор без перезагрузки (seo/country-picker.js, data-navigate), как регион в
@@ -21,6 +21,7 @@
       {% if page.can_add %}<button type="button" class="seo-btn seo-btn-primary" data-anchor-new data-product="{{ page.product.pk|unlocalize }}">＋ Новый безанкор</button>{% endif %}
       <a class="seo-btn" href="{{ page.upload_url }}">Загрузить файл безанкоров</a>
       <a class="seo-btn" href="{{ page.inactive_url }}">Неактивные ({{ page.inactive_count }})</a>
+      {% if cl %}{% export_tools cl inline=True %}{% endif %}
       <a class="seo-btn" href="{{ page.anchors_url }}">Анкоры по странам</a>
     </div>
   </div>

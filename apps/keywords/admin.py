@@ -15,7 +15,7 @@
 """
 
 import datetime as dt
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Set
 from decimal import Decimal
 from typing import Any, ClassVar
 from urllib.parse import quote
@@ -28,9 +28,9 @@ from django.urls import URLPattern, path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from apps.keywords import anchor_export, anchor_views
+from apps.keywords import anchor_export, anchor_views, coverage_export
 from apps.keywords.models import (
     NAKED_TYPES,
     AnchorList,
@@ -42,9 +42,11 @@ from apps.keywords.models import (
 from apps.sites import countries
 from apps.sites.admin import ProductFilter
 from apps.sites.languages import language_name
+from apps.sites.models import Product
 from apps.workspace.filters import Remembering, remembered
 from apps.workspace.products import WorkingProductFilter, product_filter, working_product_id
 from apps.workspace.saved_filters import screen_of
+from config import export
 from config.admin import RecordAdmin, SnapshotAdmin
 from config.assets import Css, Js
 
@@ -441,7 +443,7 @@ class KeywordCoverageAdmin(RecordAdmin):
             **(extra_context or {}),
             **page,
             "anchor_copy_url": reverse("admin:keywords_keywordcoverage_copy") + suffix,
-            "anchor_export_url": reverse("admin:keywords_keywordcoverage_export") + suffix,
+            "anchor_export_url": reverse("admin:keywords_keywordcoverage_transfer") + suffix,
         }
         if page["anchors_page"] is not None:
             # Заголовок экрана — с продуктом и регионом: «Анкоры Convertio · Бразилия».
@@ -450,13 +452,39 @@ class KeywordCoverageAdmin(RecordAdmin):
         return super().changelist_view(request, context)
 
     def get_changelist(self, request: HttpRequest, **kwargs: Any) -> type[ChangeList]:
+        if export.is_export(request):
+            return export.ExportChangeList
         match = request.resolver_match
         if match and match.url_name in {
             "keywords_keywordcoverage_copy",
-            "keywords_keywordcoverage_export",
+            "keywords_keywordcoverage_transfer",
         }:
             return anchor_export.AnchorTransferChangeList
         return super().get_changelist(request, **kwargs)
+
+    def export_choices(self, request: HttpRequest) -> list[export.Choice]:
+        """Галочки окна «Выгрузить ▾» (тег `export_tools`) — колонки таблицы."""
+        layout = coverage_export.anchors_layout(position_dates(request))
+        return coverage_export.choices(coverage_export.keys_of(layout))
+
+    def export_view(self, request: HttpRequest, fmt: str) -> HttpResponse:
+        """Таблица «Анкоров» в Excel или CSV: тот же отбор, все страницы."""
+        layout = coverage_export.anchors_layout(position_dates(request))
+        chosen, _ = anchors_lists(request)
+
+        def build(
+            changelist: ChangeList, queryset: QuerySet[Any], wanted: Set[str]
+        ) -> tuple[list[export.Sheet], str]:
+            product = Product.objects.filter(pk=anchors_product(request) or 0).first()
+            region = f" {chosen.region_name}" if chosen is not None else ""
+            name = (
+                f"Анкоры {product.name if product else ''}{region} {timezone.localdate():%d.%m.%Y}"
+            )
+            return [coverage_export.sheet("Анкоры", layout, queryset, wanted)], " ".join(
+                name.split()
+            )
+
+        return export.export_view(self, request, fmt, self.export_choices(request), build)
 
     def copy_view(self, request: HttpRequest) -> HttpResponse:
         return anchor_export.copy_view(self, request)
@@ -469,9 +497,14 @@ class KeywordCoverageAdmin(RecordAdmin):
         own = [
             path("copy/", view(require_POST(self.copy_view)), name="keywords_keywordcoverage_copy"),
             path(
-                "export/",
+                "transfer/",
                 view(require_GET(self.excel_view)),
-                name="keywords_keywordcoverage_export",
+                name="keywords_keywordcoverage_transfer",
+            ),
+            path(
+                "export/<str:fmt>/",
+                view(require_http_methods(["GET", "POST"])(self.export_view)),
+                name=export.url_name(self),
             ),
             path(
                 "activity/<int:keyword_id>/",

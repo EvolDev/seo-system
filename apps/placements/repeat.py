@@ -224,9 +224,11 @@ def offer_switch(placement: Placement) -> tuple[SitePrice | None, SitePrice | No
 def status_at() -> Coalesce:
     """Когда поставлен нынешний статус размещения — выражение для запроса.
 
-    Последняя смена на этот статус в истории (ADR-049, копится с 03.10.2026);
-    её нет — дата заявки у «Заявки отправлена», публикации у «Размещено», иначе
-    когда размещение завели. Одно выражение на вкладки, фишки и отбор по периоду.
+    У «Заявки отправлена» — дата заявки, у «Размещено» — дата публикации: их
+    правит человек или приносит файл, и это день события, а не записи (импорт
+    18.12.2026 показал на фишках день загрузки вместо дня публикации).
+    Даты нет — последняя смена на этот статус в истории (ADR-049), иначе когда
+    размещение завели. Одно выражение на вкладки, фишки и отбор по периоду.
     """
     changed = (
         PlacementStatusChange.objects.filter(
@@ -240,7 +242,7 @@ def status_at() -> Coalesce:
         default=None,
         output_field=DateTimeField(),
     )
-    return Coalesce(Subquery(changed), stamp, F("created_at"), output_field=DateTimeField())
+    return Coalesce(stamp, Subquery(changed), F("created_at"), output_field=DateTimeField())
 
 
 def status_dates(placements: Iterable[Placement]) -> dict[int, datetime]:

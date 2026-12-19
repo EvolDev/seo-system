@@ -1,4 +1,4 @@
-{% load l10n %}
+{% load l10n seo_export %}
 {% comment %}
 Шапка «Анкоров» продукта (E3-05): контекст page — anchor_views.page_context.
 Доли правятся прямо в таблице: поле с data-share уходит POST-ом при смене
@@ -27,6 +27,7 @@
       {% if page.can_add and page.anchor_list %}<button type="button" class="seo-btn seo-btn-primary" data-anchor-new data-product="{{ page.product.pk|unlocalize }}" data-list="{{ page.anchor_list.pk|unlocalize }}">＋ Новый анкор</button>{% endif %}
       <a class="seo-btn" href="{{ page.upload_url }}">Загрузить файл анкоров</a>
       <a class="seo-btn" href="{{ page.inactive_url }}">Неактивные ({{ page.inactive_count }})</a>
+      {% if cl %}{% export_tools cl inline=True %}{% endif %}
     </div>
   </div>
 

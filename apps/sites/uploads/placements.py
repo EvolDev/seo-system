@@ -203,6 +203,7 @@ class PlacementPlan:
     rows: list[PlanRow] = field(default_factory=list)
     capped: list[dict[str, Any]] = field(default_factory=list)
     no_status: int = 0
+    no_status_ordered: int = 0  # из них без адреса статьи и даты — «Заявка отправлена»
     # Строки, чьи ссылки ведут на другой наш продукт: {line, domain, product, url}.
     foreign: list[dict[str, Any]] = field(default_factory=list)
 
@@ -255,6 +256,7 @@ class PlacementPlan:
             "placements_supplemented": sum(not row.is_new and row.changes for row in work),
             "placements_unchanged": sum(not row.is_new and not row.changes for row in work),
             "no_status": self.no_status,
+            "no_status_ordered": self.no_status_ordered,
             "sellers_new": _new_names((row.seller for row in work), self.sellers),
             "employees_new": _new_names((row.employee for row in work), self.employees),
             "links_new": sum(len(row.links_new) for row in work),
@@ -381,12 +383,14 @@ class _Planner:
     def _row(self, record: PlacementRecord) -> PlanRow:
         plan = self.plan
         upload = self.upload
+        status = record.status or _implied_status(record)
         if record.status is None:
             plan.no_status += 1
+            plan.no_status_ordered += status == PlacementStatus.ORDERED
         row = PlanRow(
             record=record,
             site_id=plan.sites.get(record.domain),
-            status=record.status or PlacementStatus.PLACED,
+            status=status,
             seller=record.seller or (upload.seller.name if upload.seller else None),
             employee=record.employee
             or (employee_name(upload.employee) if upload.employee else None),
@@ -1100,6 +1104,17 @@ def _offers_by_key(site_ids: Sequence[int]) -> dict[OfferKey, SitePrice]:
 
 
 # --- Мелочи ---
+
+
+def _implied_status(record: PlacementRecord) -> PlacementStatus:
+    """Статус строки, где он пуст: есть статья или дата публикации — «Размещено».
+
+    Ни адреса статьи, ни даты — заявка, статьи ещё нет: «Заявка отправлена»
+    (пользователь 19.12.2026, файл Clideo: 604 такие строки стали «Размещено»).
+    """
+    if record.article_url or record.published_on is not None:
+        return PlacementStatus.PLACED
+    return PlacementStatus.ORDERED
 
 
 def _date_field(status: PlacementStatus) -> str:
