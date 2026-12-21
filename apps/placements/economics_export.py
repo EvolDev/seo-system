@@ -95,7 +95,12 @@ def _summary(sheet: Any, state: State, report: Report) -> None:
         ("Размещено ссылок", total.placed, "опубликовано за период", False),
         ("Средняя цена, €", total.average_cents, "потрачено ÷ размещённые с суммой", True),
         ("В плане размещений", total.planned, "", False),
-        ("Копирайт, €", total.copy_cents, "статьи наших копирайтеров — не из бюджета", True),
+        (
+            "Копирайт, €",
+            total.copy_cents,
+            "статьи копирайтеров, оплачиваемых отдельно, — не из бюджета",
+            True,
+        ),
         ("Копирайт в работе, €", total.copy_planned_cents, "статьи, которые пишутся", True),
         ("Потрачено + копирайт, €", total.with_copy_cents, "во что обошлись размещения", True),
         (
@@ -143,10 +148,15 @@ def _summary(sheet: Any, state: State, report: Report) -> None:
         row += 2
         sheet.cell(row=row, column=1, value="По копирайтерам").font = BOLD
         row += 1
-        _header(sheet, row, ["Копирайтер", "Статей", "Всего, €", "Размещённые, €", "В работе, €"])
+        _header(
+            sheet,
+            row,
+            ["Копирайтер", "Статей", "Всего, €", "Размещённые, €", "В работе, €", "Оплата"],
+        )
         for group in report.by_copywriter:
             row += 1
             sheet.cell(row=row, column=1, value=group.name)
+            sheet.cell(row=row, column=6, value="в «Заплачено»" if group.in_paid else "отдельно")
             sheet.cell(row=row, column=2, value=group.count)
             _money(sheet, row, 3, group.cents)
             _money(sheet, row, 4, group.spent_cents)
@@ -160,7 +170,7 @@ def _summary(sheet: Any, state: State, report: Report) -> None:
             row += 1
             sheet.cell(row=row, column=1, value=issue["count"])
             sheet.cell(row=row, column=2, value=issue["text"])
-    for column, width in zip("ABCDE", (34, 16, 56, 16, 18), strict=True):
+    for column, width in zip("ABCDEF", (34, 16, 56, 16, 18, 16), strict=True):
         sheet.column_dimensions[column].width = width
 
 

@@ -13,6 +13,10 @@
 шаблон — размещения. Суммы переводятся из валюты предложения сразу в выбранную:
 через евро с округлением посередине 280 USD вернулись бы 279.99.
 
+Цена написания — у размещения с нашим копирайтером его цена статьи, при любом
+выборе (ADR-088): статью пишем мы, цену написания площадки не берём. Цена
+статьи не вписана — пусто.
+
 Регион (ADR-076) — поля «Region» и «Region Traff»: регион каждого размещения
 (страна его списка анкоров) и трафик этой страны. Любой будущий регион ложится в
 те же две колонки; регион не известен — обе пустые. «US Traff» — всегда США.
@@ -177,7 +181,8 @@ LABELS: dict[str, tuple[str, str]] = {
     ),
     "writing_price": (
         "Цена написания, EUR",
-        "Чья цена — выбор в разделе «Цены и валюта». Не прибавлять к уже записанной «Итог цене».",
+        "Чья цена — выбор в разделе «Цены и валюта»; у размещения с нашим копирайтером — его "
+        "цена статьи. Не прибавлять к уже записанной «Итог цене».",
     ),
     "paid": (
         "Фактически оплачено — валюта размещения",
@@ -224,6 +229,10 @@ _DEAL_NOTE = (
     "подставляем."
 )
 _WORKING_NOTE = "Сегодняшняя рабочая цена площадки. Может быть у другого продавца, чем размещение."
+_COPY_NOTE = (
+    "У размещения с нашим копирайтером — его цена статьи. Не прибавлять к уже записанной "
+    "«Итог цене»."
+)
 PRICE_NOTES: dict[str, dict[str, str]] = {
     "placement_price": {
         DEAL: f"{_DEAL_NOTE} Не оплаченная сумма: она — в «Итог цене».",
@@ -234,8 +243,8 @@ PRICE_NOTES: dict[str, dict[str, str]] = {
         WORKING: f"{_WORKING_NOTE} 0 — бесплатно; пусто — неизвестно.",
     },
     "writing_price": {
-        DEAL: f"{_DEAL_NOTE} Не прибавлять к уже записанной «Итог цене».",
-        WORKING: f"{_WORKING_NOTE} Не прибавлять к уже записанной «Итог цене».",
+        DEAL: f"{_DEAL_NOTE} {_COPY_NOTE}",
+        WORKING: f"{_WORKING_NOTE} {_COPY_NOTE}",
     },
 }
 TEMPLATE_KEYS: tuple[str, ...] = (
@@ -462,7 +471,8 @@ def convert(records: list[dict[str, Any]], config: dict[str, Any]) -> None:
     «Итог цена» — из исходной валюты (своя у каждого размещения, если её не
     выбрали одну на все), «Итог цена, EUR» — от неё же. Цены публикации, анонса
     и написания — из выбранного предложения (`record["offers"]`), из его валюты
-    сразу в евро или в валюту пересчёта. «Валюта» — во что пересчитали.
+    сразу в евро или в валюту пересчёта; написание у размещения с копирайтером —
+    его цена статьи (`record["copywriter"]`). «Валюта» — во что пересчитали.
     """
     source, target = config["currency_from"], config["currency_to"]
     rates = latest_rates()
@@ -476,6 +486,15 @@ def convert(records: list[dict[str, Any]], config: dict[str, Any]) -> None:
                 values[key] = convert_cents(cents, offer.currency, target, rates)
             else:
                 values[key] = to_eur_cents(cents, offer.currency, rates)
+        if "copywriter" in record:
+            copy, currency = record["copywriter"]
+            values["writing_price"] = (
+                None
+                if copy is None
+                else convert_cents(copy, currency, target, rates)
+                if target
+                else to_eur_cents(copy, currency, rates)
+            )
         if not source and not target:
             continue
         paid = values.get("paid")
@@ -537,6 +556,9 @@ def dataset(queryset: QuerySet[Placement], registry: dict[str, Field]) -> list[d
             "seller__name",
             "article_url",
             "ordered_at",
+            "copywriter_id",
+            "copywriter_cents",
+            "copywriter_currency",
         )
     )
     if len(metadata) > MAX_ROWS:
@@ -575,7 +597,17 @@ def dataset(queryset: QuerySet[Placement], registry: dict[str, Field]) -> list[d
             DEAL: offers[DEAL].get(meta["pk"]),
             WORKING: offers[WORKING].get(meta["site_id"]),
         }
-        result.append({**meta, "values": values, "offers": record_offers})
+        # Наш копирайтер — его цена статьи вместо цены написания (ADR-088).
+        record: dict[str, Any] = {
+            key: value for key, value in meta.items() if not key.startswith("copywriter")
+        }
+        record.update(values=values, offers=record_offers)
+        if meta["copywriter_id"] is not None:
+            record["copywriter"] = (
+                meta["copywriter_cents"],
+                meta["copywriter_currency"] or "EUR",
+            )
+        result.append(record)
     return result
 
 

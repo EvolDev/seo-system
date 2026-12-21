@@ -524,6 +524,8 @@ def tiles(state: State, report: Report) -> list[dict[str, Any]]:
                 if part
             )
             if total.copy_cents or total.copy_planned_cents
+            else "статьи копирайтеров периода — в «Заплачено»"
+            if any(row.copywriter for row in report.rows)
             else "статьям периода копирайтеров не назначали",
             "filter": "copy",
         },
@@ -589,8 +591,10 @@ def breakdowns(report: Report) -> dict[str, Any]:
                 "sum": euros(group.cents),
                 "spent": group.spent_cents * 100 / top_writer,
                 "planned": group.planned_cents * 100 / top_writer,
+                "in_paid": group.in_paid,
                 "tip": f"{group.name}: за размещённые {euros(group.spent_cents)}, "
-                f"за статьи в работе {euros(group.planned_cents)}",
+                f"за статьи в работе {euros(group.planned_cents)}"
+                + (" — входит в «Заплачено», из бюджета" if group.in_paid else " — не из бюджета"),
             }
             for group in writers
         ],
@@ -769,6 +773,7 @@ def placement_rows(report: Report) -> list[dict[str, Any]]:
                 "copy": euros(row.copy_cents, approx=row.copy_converted)
                 if row.copy_cents is not None
                 else "",
+                "copy_in_paid": row.copy_in_paid,
                 "url": reverse("admin:placements_placement_change", args=[row.id]),
             }
         )

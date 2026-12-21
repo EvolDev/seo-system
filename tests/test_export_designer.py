@@ -15,6 +15,7 @@ from django.test import Client
 from django.urls import reverse
 from openpyxl import Workbook, load_workbook
 
+from apps.content.models import Copywriter
 from apps.placements import export_designer as design
 from apps.placements.models import Placement, PlacementLink
 from apps.sites.models import ExchangeRate, Product, Seller, Site, SitePrice
@@ -539,6 +540,35 @@ class TestPriceSource:
         working = {**config(*self.PRICES), "price_source": design.WORKING}
         assert self._preview(admin_client, working)["missing_prices"] == 0
         assert self._preview(admin_client, config("target", "paid"))["missing_prices"] == 0
+
+    def test_copywriter_price_is_writing_price(
+        self, admin_client: Client, deal: Placement, site: Site, morgan: Seller
+    ) -> None:
+        # usatoday.com: продавец без цены написания, статью пишет наш копирайтер за
+        # $30 — в «Цене написания» его цена при любом выборе (ADR-088).
+        writer = Copywriter.objects.create(name="Keterina Patra", currency="USD")
+        Placement.objects.filter(pk=deal.pk).update(
+            copywriter=writer, copywriter_cents=3000, copywriter_currency="USD"
+        )
+        value = config(*self.PRICES)
+        assert self._preview(admin_client, value)["rows"] == [["224.00", "40.00", "24.00"]]
+        assert self._preview(admin_client, {**value, "currency_to": "USD"})["rows"] == [
+            ["280.00", "50.00", "30.00"]
+        ]
+        working = {**value, "price_source": design.WORKING}
+        assert self._preview(admin_client, working)["rows"] == [["320.00", "", "24.00"]]
+
+    def test_copywriter_without_price_hides_site_writing(
+        self, admin_client: Client, deal: Placement, offer: OfferFactory, morgan: Seller
+    ) -> None:
+        price = offer(deal.site, 28000, seller=morgan, working=False, writing_cents=5000)
+        Placement.objects.filter(pk=deal.pk).update(price=price)
+        value = config("writing_price")
+        assert self._preview(admin_client, value)["rows"] == [["50.00"]]
+        writer = Copywriter.objects.create(name="Lilit Linda")
+        Placement.objects.filter(pk=deal.pk).update(copywriter=writer)
+        # Пишем сами, цены статьи нет — пусто, а не цена написания площадки.
+        assert self._preview(admin_client, value)["rows"] == [[""]]
 
     def test_price_notes_follow_switch(self) -> None:
         field = design.fields()["placement_price"].as_json()

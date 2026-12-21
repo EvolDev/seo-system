@@ -1,5 +1,6 @@
 -- ============================================================
 -- Система автоматизации линкбилдинга — схема PostgreSQL 16
+-- Версия 1.40 от 21.12.2026 — копирайтер: цена статьи входит в «Заплачено» или отдельно (ADR-088)
 -- Версия 1.39 от 09.12.2026 — безанкор на языке сайта продукта, без списка страны (ADR-086)
 -- Версия 1.38 от 16.11.2026 — страна площадки из каталога продавца, фильтр в «Площадках» (ADR-082)
 -- Версия 1.37 от 16.11.2026 — индексы на ссылки sites.price_id и upload_items: отмена загрузки не упирается в таймаут (ADR-060)
@@ -461,7 +462,10 @@ CREATE TABLE copywriters (
     contacts    text,
     notes       text,
     is_active   boolean NOT NULL DEFAULT true,      -- не работает — не предлагается в размещении
-    created_at  timestamptz NOT NULL DEFAULT now()
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    -- Статья оплачивается вместе с размещением: её цена входит в «Заплачено» и
+    -- в бюджет; false — копирайт отдельно, не из бюджета (ADR-088).
+    in_paid     boolean NOT NULL DEFAULT true
 );
 -- Имя без учёта регистра — как у продавцов.
 CREATE UNIQUE INDEX copywriters_name_key ON copywriters (lower(name));

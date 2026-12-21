@@ -11,6 +11,9 @@
 Статья (ADR-072): копирайтер — список работающих с их ставкой в данных
 вариантов; выбор подставляет ставку в пустую «Цену копирайтера»
 (seo/copywriter-pick.js), без скрипта — при сохранении (`clean`).
+Копирайтер, чья статья входит в «Заплачено» (ADR-088): пустое «Заплачено»
+заполняется ценой публикации из предложения размещения плюс ценой статьи, валюта —
+предложения; валюты разные — не заполняется. Тоже скриптом и при сохранении.
 
 Новое размещение на площадке (ADR-073): «Через кого» — текущие предложения
 продавцов площадки, рабочая цена выбрана заранее; продавец, услуга, тип ссылки
@@ -58,15 +61,23 @@ STATUS_FILLS: dict[str, str] = {
 }
 
 
+# Блок «Статья»: правка в нём заполняет пустое «Заплачено» (ADR-088).
+ARTICLE_FIELDS = frozenset({"copywriter", "copywriter_cents", "copywriter_currency"})
+
+
 class CopywriterSelect(forms.Select):
     """Копирайтер со ставкой в данных варианта: скрипт подставит её в цену статьи."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.rates: dict[str, tuple[int | None, str]] = {}
+        # Чья статья входит в «Заплачено» (ADR-088): скрипт заполнит пустое «Заплачено».
+        self.in_paid: set[str] = set()
 
     def create_option(self, name: str, value: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
         option = super().create_option(name, value, *args, **kwargs)
+        if str(value) in self.in_paid:
+            option["attrs"]["data-in-paid"] = "1"
         rate = self.rates.get(str(value))
         if rate is not None and rate[0] is not None:
             units, rest = divmod(rate[0], 100)
@@ -151,11 +162,63 @@ class PlacementForm(DayFieldsForm):
                     str(pk): (rate, currency)
                     for pk, rate, currency in choices.values_list("pk", "rate_cents", "currency")
                 }
+                widget.in_paid = {
+                    str(pk) for pk in choices.filter(in_paid=True).values_list("pk", flat=True)
+                }
+        self._paid_offer_attrs()
         self.offers: dict[int, SitePrice] = {}
         if self.instance.pk is None and self.offer_shown:
             self._offer_choices()
         elif self.instance.pk is not None and self.offer_switch[1] is not None:
             self._switch_choices()
+
+    def _paid_offer(self) -> SitePrice | None:
+        """Предложение размещения — цена публикации для «Заплачено» (ADR-088)."""
+        if self.instance.price_id is not None:
+            price: SitePrice = self.instance.price
+            return price
+        if self.instance.pk is None:
+            return None
+        return repeat.offers_of([self.instance]).get(self.instance.pk)
+
+    def _paid_offer_attrs(self) -> None:
+        """Цена публикации в данных поля «Заплачено»: скрипт сложит её с ценой статьи."""
+        field = self.fields.get("price_paid_cents")
+        if field is None or self.instance.pk is None:
+            return
+        offer = self._paid_offer()
+        if offer is None or offer.placement_cents is None:
+            return
+        field.widget.attrs["data-offer"] = str(offer.placement_cents)
+        field.widget.attrs["data-offer-currency"] = offer.currency
+
+    def _fill_paid(self, cleaned: dict[str, Any]) -> None:
+        """Пустое «Заплачено» = публикация по предложению + статья (ADR-088).
+
+        Только у копирайтера, чья статья входит в «Заплачено», когда правили блок
+        «Статья», и при одной валюте у предложения и статьи. Вписанное руками
+        «Заплачено» и «Заплачено» из счёта (поля нет в форме) не трогаем.
+        """
+        copywriter = cleaned.get("copywriter")
+        copy = cleaned.get("copywriter_cents")
+        if (
+            copywriter is None
+            or not copywriter.in_paid
+            or copy is None
+            or "price_paid_cents" not in self.fields
+            or cleaned.get("price_paid_cents") is not None
+            or not ARTICLE_FIELDS & set(self.changed_data)
+        ):
+            return
+        offer = self._paid_offer()
+        if (
+            offer is None
+            or offer.placement_cents is None
+            or offer.currency != cleaned.get("copywriter_currency")
+        ):
+            return
+        cleaned["price_paid_cents"] = offer.placement_cents + copy
+        cleaned["currency"] = offer.currency
 
     def _offer_choices(self) -> None:
         """Предложения площадки для «Через кого»: рабочая — первой и выбрана заранее."""
@@ -237,6 +300,7 @@ class PlacementForm(DayFieldsForm):
             cleaned["copywriter_currency"] = None
         elif not cleaned.get("copywriter_currency"):
             cleaned["copywriter_currency"] = copywriter.currency if copywriter else "EUR"
+        self._fill_paid(cleaned)
         return cleaned
 
     def _clean_new(self, cleaned: dict[str, Any]) -> None:

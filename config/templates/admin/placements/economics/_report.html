@@ -73,13 +73,13 @@
     {% else %}<p class="seo-econ-sub">За период размещений нет.</p>{% endif %}
   </div>
   <div class="seo-econ-card">
-    <h3>Копирайтеры <span class="seo-econ-sub">не из бюджета</span></h3>
+    <h3>Копирайтеры <span class="seo-econ-sub">отдельные — не из бюджета</span></h3>
     {% if e.copywriters %}
     <table class="seo-econ-mini">
       <tbody>
         {% for s in e.copywriters %}
         <tr title="{{ s.tip }}">
-          <th scope="row">{{ s.name }}</th>
+          <th scope="row">{{ s.name }}{% if s.in_paid %} <span class="seo-econ-sub">в «Заплачено»</span>{% endif %}</th>
           <td class="seo-econ-num">{{ s.count }}</td>
           <td class="seo-econ-num"><b>{{ s.sum }}</b></td>
           <td class="seo-econ-meter"><div>{% localize off %}{% if s.spent %}<span class="seo-econ-fill-spent" style="width: {{ s.spent }}%"></span>{% endif %}{% if s.planned %}<span class="seo-econ-fill-planned" style="width: {{ s.planned }}%"></span>{% endif %}{% endlocalize %}</div></td>
@@ -207,7 +207,7 @@
           <td class="seo-econ-soft">{{ p.source }}</td>
           {% if e.has_copy_rows %}
           <td>{{ p.row.copywriter }}</td>
-          <td class="seo-econ-num">{{ p.copy }}</td>
+          <td class="seo-econ-num"{% if p.copy_in_paid %} title="Входит в «Заплачено» — уже в сумме размещения"{% endif %}>{{ p.copy }}{% if p.copy_in_paid and p.copy %} <span class="seo-econ-sub">в сумме</span>{% endif %}</td>
           {% endif %}
         </tr>
         {% endfor %}

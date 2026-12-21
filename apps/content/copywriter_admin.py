@@ -1,7 +1,8 @@
 """Копирайтеры (Справочники → Копирайтеры, ADR-072): список и карточка.
 
 Список — имя, ставка за статью, сколько статей пишется сейчас и сколько
-размещено, сколько заработано. Карточка — панелью справа: поля копирайтера и
+размещено, сколько заработано, входит ли статья в «Заплачено» размещения
+(ADR-088). Карточка — панелью справа: поля копирайтера и
 его размещения в «Написании статьи» и «Размещено»: площадка, продукт, черновик,
 статья, цена, даты. Назначают копирайтера в панели размещения.
 """
@@ -39,7 +40,7 @@ class CopywriterForm(forms.ModelForm):  # type: ignore[type-arg]
 
     class Meta:
         model = Copywriter
-        fields = ("name", "rate_cents", "currency", "contacts", "notes", "is_active")
+        fields = ("name", "rate_cents", "currency", "in_paid", "contacts", "notes", "is_active")
         widgets: ClassVar[dict[str, forms.Widget]] = {
             "contacts": forms.TextInput(attrs={"class": "vTextField"}),
             "notes": forms.Textarea(attrs={"rows": 3}),
@@ -62,6 +63,7 @@ class CopywriterAdmin(RecordAdmin):
         "writing_cell",
         "placed_cell",
         "earned_cell",
+        "in_paid",
         "is_active",
         "contacts",
     )
@@ -71,6 +73,7 @@ class CopywriterAdmin(RecordAdmin):
     fields = (
         "name",
         ("rate_cents", "currency"),
+        "in_paid",
         "contacts",
         "notes",
         "is_active",

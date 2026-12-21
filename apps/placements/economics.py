@@ -17,7 +17,11 @@
   «собираемся потратить сейчас»;
 - бюджет — настройка `MONTHLY_BUDGET` на каждый месяц, остаток не переносится;
 - копирайт — цена статьи нашему копирайтеру (ADR-072): в тот же месяц, что и
-  размещение, отдельно от бюджета — платим за него не мы.
+  размещение, отдельно от бюджета — платим за него не мы. Кроме копирайтеров,
+  чья статья входит в «Заплачено» (ADR-088): она уже в «Заплачено» размещения,
+  значит в «Потрачено» и в бюджете; в план без «Заплачено» она прибавляется к
+  цене предложения. Копирайт таких статей отдельно не считается — иначе дважды.
+  Копирайтер назначен — статью пишем мы, цена написания площадки в план не идёт.
 
 Отчёт — сырым SQL (ADR-003): одна выборка размещений, дальше — суммы в Python
 (размещений сотни, не тысячи).
@@ -54,12 +58,14 @@ WITH rows AS MATERIALIZED (
 -- рабочая цена площадки. Формула
 -- expected_spend_cents из v_product_site_latest: размещение + анонс, написание —
 -- если пишет площадка (не дороже порога PRICE_REFERENCE продукта); порога нет —
--- суммы нет.
+-- суммы нет. Назначен наш копирайтер — статью пишем мы (ADR-088): написания
+-- площадки нет.
 own AS MATERIALIZED (
     SELECT r.id,
            round((o.placement_cents + coalesce(o.announce_cents, 0))
                  / eur_rate(o.currency))::integer
-             + CASE WHEN w.writing_cents IS NULL THEN NULL
+             + CASE WHEN r.copywriter_id IS NOT NULL THEN 0
+                    WHEN w.writing_cents IS NULL THEN NULL
                     WHEN round(o.writing_cents / eur_rate(o.currency))::integer <= w.writing_cents
                     THEN round(o.writing_cents / eur_rate(o.currency))::integer
                     ELSE 0 END AS cents
@@ -92,12 +98,16 @@ SELECT r.id, r.site_id, s.domain, pr.name, r.status, se.name,
        END AS month,
        CASE WHEN r.status = 'placed' OR r.price_paid_cents > 0
             THEN round(r.price_paid_cents / eur_rate(r.currency))::bigint
+            -- Статья копирайтера, входящая в «Заплачено», — в плане вместе с площадкой.
+            WHEN cw.in_paid AND r.copywriter_cents IS NOT NULL
+            THEN o.cents + round(r.copywriter_cents / eur_rate(r.copywriter_currency))::bigint
             ELSE o.cents
        END AS eur_cents,
        r.status = 'placed' OR r.price_paid_cents > 0 AS from_paid,
        r.price_paid_cents, r.currency,
        cw.name, round(r.copywriter_cents / eur_rate(r.copywriter_currency))::bigint,
-       r.copywriter_cents IS NOT NULL AND r.copywriter_currency <> 'EUR'
+       r.copywriter_cents IS NOT NULL AND r.copywriter_currency <> 'EUR',
+       coalesce(cw.in_paid, false)
 FROM rows r
 JOIN sites s ON s.id = r.site_id
 JOIN products pr ON pr.id = r.product_id
@@ -130,6 +140,7 @@ class Row:
     copywriter: str = ""  # пусто — копирайтер не назначен
     copy_cents: int | None = None  # цена статьи копирайтеру, евро-центы
     copy_converted: bool = False
+    copy_in_paid: bool = False  # статья входит в «Заплачено» и в бюджет (ADR-088)
 
     @property
     def spent(self) -> bool:
@@ -152,8 +163,8 @@ class Month:
     planned: int = 0
     converted: bool = False
     by_employee: dict[str, int] = field(default_factory=dict)
-    copy_cents: int = 0  # копирайт размещённых — не из бюджета
-    copy_planned_cents: int = 0  # копирайт статей в работе
+    copy_cents: int = 0  # копирайт размещённых — не из бюджета (не входящий в «Заплачено»)
+    copy_planned_cents: int = 0  # копирайт статей в работе, так же
     copy_converted: bool = False
 
     @property
@@ -189,7 +200,8 @@ class Month:
             self.planned += 1
             self.planned_cents += cents
         self.converted = self.converted or row.converted
-        if row.copy_cents is not None:
+        # Статья, входящая в «Заплачено», уже в сумме размещения (ADR-088).
+        if row.copy_cents is not None and not row.copy_in_paid:
             if row.spent:
                 self.copy_cents += row.copy_cents
             else:
@@ -221,6 +233,7 @@ class Group:
     cents: int
     spent_cents: int = 0
     planned_cents: int = 0
+    in_paid: bool = False  # копирайтер: статья входит в «Заплачено» (ADR-088)
 
 
 @dataclass
@@ -287,6 +300,7 @@ def rows(product_id: int | None, today: dt.date | None = None) -> list[Row]:
             copywriter=str(copywriter or ""),
             copy_cents=None if copy is None else int(copy),
             copy_converted=bool(copy_converted),
+            copy_in_paid=bool(copy_in_paid),
         )
         for (
             pk,
@@ -306,6 +320,7 @@ def rows(product_id: int | None, today: dt.date | None = None) -> list[Row]:
             copywriter,
             copy,
             copy_converted,
+            copy_in_paid,
         ) in fetched
     ]
 
@@ -385,6 +400,7 @@ def report(
                 sum(row.copy_cents or 0 for row in items),
                 spent_cents=sum(row.copy_cents or 0 for row in items if row.spent),
                 planned_cents=sum(row.copy_cents or 0 for row in items if not row.spent),
+                in_paid=all(row.copy_in_paid for row in items),
             )
             for name, items in writers.items()
         ),
