@@ -67,7 +67,11 @@ body.admin-interface .seo-card-title { margin: 0; font-size: 1.25rem; }
 .seo-card-country-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .seo-card-country-edit { flex: none; margin-left: 4px; font-weight: 400; text-decoration: none; opacity: .7; }
 .seo-card-country-edit:hover, .seo-card-country-edit:focus-visible { opacity: 1; }
-.seo-card-country.is-editing { grid-column: span 2; }
+.seo-card-country.is-editing { grid-column: span 3; }
+/* Кнопки — над полем: открытый под полем список стран их не закрывает. */
+.seo-card-countries-form { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.seo-card-countries-form .seo-country { width: 100%; }
+.seo-card-countries-actions { display: flex; justify-content: flex-start; gap: 6px; order: -1; }
 .seo-card-country.is-editing dd { overflow: visible; font-weight: 400; white-space: normal; }
 .seo-card-country .seo-country { width: 100%; }
 .seo-card-zone { display: inline-block; padding: 0 7px; border-radius: 999px; font-weight: 600; font-variant-numeric: tabular-nums; }

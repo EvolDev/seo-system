@@ -321,10 +321,13 @@ class Site(models.Model):
     source = models.TextField("источник", null=True, blank=True)
     language = models.TextField("основной язык", null=True, blank=True)
     languages = ArrayField(models.TextField(), verbose_name="языки", null=True, blank=True)
-    # Страна площадки (ADR-082) — что о ней говорит продавец в каталоге или человек
-    # в карточке: код строчными, как у выгрузок Ahrefs (`br`). Не регион Ahrefs —
-    # тот замер трафика по странам (ADR-045). Пусто — не знаем.
-    country = models.CharField("страна площадки", max_length=2, null=True, blank=True)
+    # Страны площадки (ADR-082, ADR-089) — о каких странах она: из каталога продавца,
+    # страны, выбранной при загрузке, или карточки. Коды строчными, как у выгрузок
+    # Ahrefs (`br`), по алфавиту, без повторов. Не регион Ahrefs — тот замер трафика
+    # по странам (ADR-045). Пусто — не знаем.
+    countries = ArrayField(
+        models.CharField(max_length=2), verbose_name="страны площадки", null=True, blank=True
+    )
     topics = ArrayField(models.TextField(), verbose_name="тематики", null=True, blank=True)
     declared_topics = ArrayField(
         models.TextField(), verbose_name="особые тематики", null=True, blank=True
@@ -1076,6 +1079,14 @@ class Upload(models.Model):
     )
     prices_date = models.DateField("дата цен")
     country = models.CharField("страна выгрузки", max_length=2, null=True, blank=True)
+    # Страны площадок файла (ADR-089): выбор при загрузке каталога или прайса —
+    # добавляются площадкам файла и входят в название рабочего списка.
+    site_countries = ArrayField(
+        models.CharField(max_length=2),
+        verbose_name="страны площадок файла",
+        null=True,
+        blank=True,
+    )
     file_name = models.TextField("файл")
     file_path = models.TextField("путь к файлу")
     file_sha256 = models.CharField("отпечаток файла", max_length=64)

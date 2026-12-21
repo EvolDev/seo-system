@@ -10,6 +10,7 @@ Ahrefs страны названы по-английски). Короткие н
 Windows; одна картинка вместо 250 — список стран открывается сразу с флагами.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -143,6 +144,37 @@ def find(text: str | None) -> str | None:
     if not text:
         return None
     return _by_name().get(_key(text))
+
+
+def find_all(text: str | None) -> tuple[list[str], list[str]]:
+    """Страны из ячейки: «Ukraine,Kazakhstan,Germany» → коды и что не узнали (ADR-089).
+
+    Сначала значение целиком — запятая бывает и в названии; не узнали — по частям
+    через запятую или точку с запятой. Коды — по алфавиту, без повторов.
+    """
+    if not text or not text.strip():
+        return [], []
+    whole = find(text)
+    if whole is not None:
+        return [whole], []
+    found: set[str] = set()
+    unknown: list[str] = []
+    for part in text.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        code = find(part)
+        if code is None:
+            unknown.append(part)
+        else:
+            found.add(code)
+    return sorted(found), unknown
+
+
+def merge(*groups: Iterable[str] | None) -> list[str] | None:
+    """Объединение списков стран: по алфавиту, без повторов; пусто — None, как в базе."""
+    found = {code.strip().lower() for group in groups if group for code in group if code}
+    return sorted(found) or None
 
 
 def all_countries() -> tuple[Country, ...]:

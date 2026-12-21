@@ -21,11 +21,10 @@ from typing import Any
 
 from django.utils import timezone
 
-from apps.sites import latest
+from apps.sites import countries, latest
 from apps.sites.models import (
     MetricSource,
     PlacementType,
-    Seller,
     Site,
     SiteList,
     SiteListItem,
@@ -65,8 +64,11 @@ METRIC_FIELDS = ("dr", "organic_traffic", "total_keywords")
 BATCH = 1000
 
 
-def list_name(seller: Seller, day: dt.date) -> str:
-    return f"{seller.name} · {day:%d.%m.%Y}"
+def list_name(seller: str, day: dt.date, site_countries: Sequence[str] | None = None) -> str:
+    """«Collaborator · US, KZ · 21.12.2026»: страны загрузки — в названии (ADR-089),
+    иначе выгрузки разных стран одного дня слились бы в один список."""
+    where = ", ".join(code.upper() for code in site_countries or ())
+    return " · ".join(part for part in (seller, where, f"{day:%d.%m.%Y}") if part)
 
 
 class Part(StrEnum):
@@ -156,8 +158,8 @@ class Writer:
                 fields = {k: v for k, v in record.card.items() if k in CARD_FIELDS}
             else:
                 fields = {"source": self.seller.name}
-            if Part.CARD in self.parts and record.country is not None:
-                fields["country"] = record.country
+            if record.countries:
+                fields["countries"] = countries.merge(record.countries)
             new.append(Site(domain=record.domain, **fields))
         # Удалённая раньше площадка не создаётся заново (домен уникален и среди
         # удалённых), а возвращается: пометка снимается, описание обновляется.
@@ -172,7 +174,7 @@ class Writer:
             names = {"is_deleted", "updated_at"} | {
                 name
                 for site in restored
-                for name in (*CARD_FIELDS, "country")
+                for name in (*CARD_FIELDS, "countries")
                 if getattr(site, name) is not None
             }
             Site.all_objects.bulk_update(restored, sorted(names), batch_size=BATCH)
@@ -189,8 +191,8 @@ class Writer:
     def _update_sites(self) -> None:
         """Факты карточки из каталога; тип ссылки записывается отдельно у предложения.
 
-        Страну площадки (ADR-082) пишет последняя загрузка, где она есть: была
-        другая — станет как в файле. Что поменяется, сводка показала до записи.
+        Страны площадки (ADR-089) из файла и выбранные при загрузке добавляются к
+        тем, что уже есть, и ничего не стирают. Кому добавятся — сводка до записи.
         """
         records = {
             item.record.domain: item.record
@@ -199,7 +201,7 @@ class Writer:
             and (
                 item.record.card is not None
                 or item.record.link_type is not None
-                or item.record.country is not None
+                or bool(item.record.countries)
             )
         }
         if not records:
@@ -226,9 +228,10 @@ class Writer:
                             f"{_show(updates[name])}"
                         )
                     setattr(site, name, updates[name])
-                if record.country is not None and site.country != record.country:
-                    site.country = record.country
-                    diff.append("country")
+                merged = countries.merge(site.countries, record.countries)
+                if merged != countries.merge(site.countries):
+                    site.countries = merged
+                    diff.append("countries")
                     self.counts["countries_updated"] += 1
                 if diff:
                     site.updated_at = self.now
@@ -446,7 +449,7 @@ class Writer:
 
     def _site_list(self) -> SiteList:
         site_list, _ = SiteList.objects.get_or_create(
-            name=list_name(self.seller, self.upload.prices_date),
+            name=list_name(self.seller.name, self.upload.prices_date, self.upload.site_countries),
             defaults={"source": self.upload.file_name},
         )
         domains = {item.record.domain for item in self.plan.items}

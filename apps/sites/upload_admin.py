@@ -45,7 +45,7 @@ from apps.sites.offers import CURRENCIES, money
 from apps.sites.rates import latest_rates
 from apps.sites.tasks import upload_check, upload_write
 from apps.sites.uploads import anchors, filters, placements, review, service, undo
-from apps.sites.uploads.apply import Part
+from apps.sites.uploads.apply import Part, list_name
 from apps.sites.uploads.columns import Confidence
 from apps.workspace.products import working_product_id
 from config.admin import PER_PAGE_CHOICES, PER_PAGE_PARAM, RecordAdmin
@@ -132,6 +132,13 @@ class UploadForm(forms.Form):
         ],
         required=False,
     )
+    # Каталог и прайс (ADR-089): страны площадок файла — добавляются им и входят
+    # в название рабочего списка. Скрипт угадывает их по имени файла (…_USA.csv).
+    site_countries = forms.MultipleChoiceField(
+        label="Страны площадок",
+        choices=lambda: [(c.code, c.label) for c in countries.all_countries()],
+        required=False,
+    )
     prices_date = forms.DateField(
         label="Дата цен",
         initial=lambda: timezone.localdate(),
@@ -178,6 +185,8 @@ class UploadForm(forms.Form):
             )
         elif kind != UploadKind.AHREFS_BATCH:
             data["country"] = ""
+        if kind not in (UploadKind.PRICE_LIST, UploadKind.COLLABORATOR_CATALOG):
+            data["site_countries"] = []
         if kind in (UploadKind.AHREFS_BATCH, UploadKind.REF_DOMAINS, UploadKind.ANCHORS):
             # Замер и ссылки — наши, из Ahrefs, анкоры — наши: продавца нет.
             data["seller"] = None
@@ -463,6 +472,7 @@ class UploadAdmin(RecordAdmin):
                 seller=seller,
                 prices_date=data["prices_date"],
                 country=data.get("country") or None,
+                site_countries=data.get("site_countries") or None,
                 product=data.get("product"),
                 employee=employee,
                 anchor_mode=data["anchor_mode"],
@@ -488,6 +498,7 @@ class UploadAdmin(RecordAdmin):
             **self._context(request, "Новая загрузка", step=1),
             "form": form,
             "chosen_country": str(form["country"].value() or ""),
+            "site_countries": [str(code) for code in form["site_countries"].value() or ()],
             # Страны, под которые уже грузили выгрузки, — первыми: чаще всего нужны они.
             "used_countries": [c for c in countries.all_countries() if c.code in used],
             "countries": countries.all_countries(),
@@ -594,7 +605,7 @@ class UploadAdmin(RecordAdmin):
             "summary": upload.summary or {},
             "issues": service.issues(upload),
             "busy": busy,
-            "list_name": f"{upload.source_name} · {upload.prices_date:%d.%m.%Y}",
+            "list_name": list_name(upload.source_name, upload.prices_date, upload.site_countries),
             "writing_amount": _amount(upload.writing_cents),
             "announce_amount": _amount(upload.announce_cents),
         }

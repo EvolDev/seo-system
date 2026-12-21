@@ -27,6 +27,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.content.domain_settings import offer_recheck, upload_price_cap
+from apps.sites import countries
 from apps.sites.models import Product, Seller, StatusSource, Upload, UploadKind, UploadStatus
 from apps.sites.rates import latest_rates
 from apps.sites.uploads import (
@@ -82,6 +83,7 @@ def create_upload(
     seller: Seller | None,
     prices_date: dt.date,
     country: str | None = None,
+    site_countries: list[str] | None = None,
     product: Product | None = None,
     employee: User | None = None,
     anchor_mode: anchors.Mode = anchors.Mode.AUTO,
@@ -92,6 +94,8 @@ def create_upload(
     """Сохраняет файл и читает его колонки. Тот же файл с той же датой — прежняя загрузка.
 
     У выгрузки Ahrefs продавца нет, `country` — страна выгрузки, пусто — все.
+    `site_countries` — страны площадок каталога или прайса (ADR-089): тот же файл
+    с другими странами — другая загрузка.
     У размещений и ссылающихся доменов — `product`; у размещений продавец и
     сотрудник — «от кого файл», оба необязательны.
     """
@@ -114,6 +118,8 @@ def create_upload(
         file_sha256=sha,
         status=UploadStatus.DONE,
     )
+    chosen = countries.merge(site_countries)
+    done = done.filter(site_countries=chosen) if chosen else done.filter(site_countries=None)
     if kind == UploadKind.ANCHORS:
         # Один файл, размеченный по-разному, — разные загрузки.
         if anchor_mode == anchors.Mode.AUTO:
@@ -149,6 +155,7 @@ def create_upload(
         product=product,
         employee=employee,
         country=country or None,
+        site_countries=chosen,
         prices_date=prices_date,
         file_name=name,
         file_path=str(relative),
@@ -405,8 +412,16 @@ def parse(upload: Upload) -> tuple[Table, Parsed, list[str]]:
     table = _table(upload, header_row=upload.header_row)
     if upload.kind == UploadKind.COLLABORATOR_CATALOG:
         unknown = catalog.Unknown()
-        return table, catalog.parse_catalog(table, unknown), unknown.lines()
-    return table, parse_price_list(table, _mapping(upload), upload.currency or "EUR"), []
+        parsed = catalog.parse_catalog(table, unknown)
+        lines = unknown.lines()
+    else:
+        parsed = parse_price_list(table, _mapping(upload), upload.currency or "EUR")
+        lines = []
+    if upload.site_countries:
+        # Страны, выбранные при загрузке, — всем площадкам файла (ADR-089).
+        for record in parsed.records:
+            record.countries = countries.merge(record.countries, upload.site_countries) or []
+    return table, parsed, lines
 
 
 def plan_for(upload: Upload, parsed: Parsed) -> Plan:

@@ -84,6 +84,16 @@
       </div>
       <div class="help">Как в Ahrefs над таблицей: All locations — «Все страны», иначе страна, которая была выбрана. «Все страны» дают DR, общий трафик, ключи и топ-регион; страна — трафик и ключи этой страны, и она появится в выборе «Регион» в «Площадках». Выбор сверю с файлом.</div>
     </div>
+    <div class="form-row" data-kinds="price_list collaborator_catalog">
+      {{ form.site_countries.errors }}
+      <label for="id_site_countries">{{ form.site_countries.label }}</label>
+      <div class="seo-country" data-country-picker data-label="Страны площадок" data-placeholder="Добавить страну: США, kz…">
+        <select name="site_countries" id="id_site_countries" multiple data-guess-countries>
+          {% for country in countries %}<option value="{{ country.code }}"{% if country.code in site_countries %} selected{% endif %} data-search="{{ country.search }}"{% if country.flag %} data-flag="{{ country.flag }}"{% endif %}>{{ country.label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="help">Добавятся всем площадкам файла (уже записанные страны не стираются) и войдут в название списка: «Collaborator · US · 21.12.2026». По имени файла «…_USA.csv» страна выбирается сама. У каталога Collaborator страны площадок берутся и из его колонки Country.</div>
+    </div>
     <div class="form-row" data-kinds="price_list placements">
       {{ form.seller.errors }}
       <label for="{{ form.seller.id_for_label }}">{{ form.seller.label }}</label> {{ form.seller }}

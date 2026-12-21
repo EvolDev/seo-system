@@ -11,6 +11,11 @@
  * без перезагрузки страницы (фильтр «Регион», seo/soft-nav.js), иначе пишется в тот же
  * <select> и уходит с формой.
  *
+ * <select multiple> — несколько стран (ADR-089): отмеченные — плашками с флагом и
+ * «×» в поле, выбор в списке отмечает или снимает страну, список не закрывается;
+ * Backspace в пустом поле снимает последнюю. Пустой вариант («не указана») в
+ * таком списке не нужен — ничего не отмечено и есть «не указана».
+ *
  * Список не закрывается, когда тянут его полосу прокрутки: щелчок по полосе
  * переводит фокус на сам список (tabindex=-1), а закрываемся мы, только если
  * фокус ушёл из поля и списка совсем.
@@ -39,9 +44,11 @@
     var select = node.querySelector("select");
     if (!select) return;
     var navigate = node.hasAttribute("data-navigate");
+    var multiple = select.multiple;
     var seen = {};
     var options = [];
     Array.prototype.forEach.call(select.options, function (option) {
+      if (multiple && !option.value) return;
       if (seen[option.value]) return;  // страна из «Уже загружали» — один раз, первой
       seen[option.value] = true;
       var group = option.parentNode.tagName === "OPTGROUP" ? option.parentNode.label : "";
@@ -70,6 +77,12 @@
     var arrow = document.createElement("span");
     arrow.className = "seo-country-arrow";
     arrow.setAttribute("aria-hidden", "true");
+    var chips = document.createElement("span");
+    chips.className = "seo-country-chips";
+    if (multiple) {
+      field.classList.add("seo-country-multi");
+      field.appendChild(chips);
+    }
     field.appendChild(flag);
     field.appendChild(input);
     field.appendChild(arrow);
@@ -84,9 +97,48 @@
     var quiet = false;  // фокус возвращаем в поле сами — список не открывать
 
     function current() {
+      if (multiple) return null;
       return options.find(function (o) { return o.value === select.value; }) || options[0];
     }
+    function isPicked(value) {
+      var option = Array.prototype.find.call(select.options, function (o) { return o.value === value; });
+      return Boolean(option && option.selected);
+    }
+    function setPicked(value, on) {
+      Array.prototype.forEach.call(select.options, function (o) {
+        if (o.value === value) o.selected = on;
+      });
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    function showChips() {
+      chips.textContent = "";
+      options.forEach(function (option) {
+        if (!isPicked(option.value)) return;
+        var chip = document.createElement("span");
+        chip.className = "seo-country-chip";
+        if (option.flag) chip.appendChild(flagImage(option.flag));
+        chip.appendChild(document.createTextNode(option.label));
+        var remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "seo-country-chip-x";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", "Убрать: " + option.label);
+        remove.addEventListener("mousedown", function (event) { event.preventDefault(); });
+        remove.addEventListener("click", function () {
+          setPicked(option.value, false);
+          showCurrent();
+          if (!dropdown.hidden) show();
+        });
+        chip.appendChild(remove);
+        chips.appendChild(chip);
+      });
+    }
     function showCurrent() {
+      if (multiple) {
+        input.value = "";
+        showChips();
+        return;
+      }
       var chosen = current();
       input.value = chosen ? chosen.label : "";
       flag.textContent = "";
@@ -100,6 +152,15 @@
       input.setAttribute("aria-expanded", "false");
     }
     function choose(option) {
+      if (multiple) {
+        setPicked(option.value, !isPicked(option.value));
+        showCurrent();
+        quiet = true;
+        input.focus();
+        quiet = false;
+        show();
+        return;
+      }
       hide();
       if (navigate) {
         if (option.value !== select.value) {
@@ -150,7 +211,7 @@
           mark.textContent = " — уже загружали";
           item.appendChild(mark);
         }
-        if (chosen && option.value === chosen.value) {
+        if (multiple ? isPicked(option.value) : chosen && option.value === chosen.value) {
           item.classList.add("seo-chosen");
           item.setAttribute("aria-selected", "true");
         }
@@ -161,7 +222,7 @@
       });
       dropdown.hidden = false;
       var on = dropdown.querySelector(".seo-chosen");
-      if (on && !query) on.scrollIntoView({ block: "nearest" });
+      if (on && !query && !multiple) on.scrollIntoView({ block: "nearest" });
     }
     function highlight(step) {
       var items = dropdown.querySelectorAll("li[data-value]");
@@ -202,11 +263,21 @@
         event.preventDefault();
         if (!dropdown.hidden) pick();
       } else if (event.key === "Escape") { hide(); showCurrent(); quiet = true; input.focus(); quiet = false; }
+      else if (multiple && event.key === "Backspace" && event.target === input && !input.value) {
+        var picked = options.filter(function (o) { return isPicked(o.value); });
+        if (picked.length) {
+          setPicked(picked[picked.length - 1].value, false);
+          showCurrent();
+          if (!dropdown.hidden) show();
+        }
+      }
       else if (event.target === dropdown && event.key.length === 1) {
         // Начали печатать, пока фокус на списке, — печатаем в поле.
         input.focus();
       }
     });
+    // Выбор поменяли скриптом (страна по имени файла, seo/uploads.js) — перерисовать.
+    select.addEventListener("seo:refresh", showCurrent);
     showCurrent();
   }
 

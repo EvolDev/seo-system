@@ -81,7 +81,7 @@ class SiteState:
     # Услуги, которые этот продавец снял с продажи позже даты файла (ADR-068):
     # старый файл площадку обратно в продажу не возвращает.
     withdrawn: set[str] = field(default_factory=set)
-    country: str | None = None  # страна площадки в базе (ADR-082)
+    countries: list[str] | None = None  # страны площадки в базе (ADR-089)
 
 
 @dataclass(frozen=True)
@@ -200,27 +200,30 @@ class Plan:
         }
 
     def _countries(self, records: Sequence[Record]) -> dict[str, Any]:
-        """Страна площадки из файла (ADR-082): какие страны, что поменяется, что не узнали.
+        """Страны площадок из файла (ADR-089): какие страны, кому добавятся, что не узнали.
 
-        Страну пишет последняя загрузка: была в базе другая — станет как в файле.
-        Не узнали название — страна не пишется, строка записывается как обычно.
+        Страны добавляются к тем, что у площадки уже есть, и ничего не стирают.
+        Не узнали название — его не пишем, строка записывается как обычно.
         """
-        found = Counter(r.country for r in records if r.country)
-        unknown = Counter(r.country_unknown for r in records if r.country_unknown)
+        found = Counter(code for r in records for code in r.countries)
+        unknown = Counter(name for r in records for name in r.countries_unknown)
         filled = 0
         changed: list[dict[str, Any]] = []
         for record in records:
             site = self.sites.get(record.domain)
-            if site is None or record.country is None or site.country == record.country:
+            if site is None or not record.countries:
                 continue
-            if site.country is None:
+            merged = countries.merge(site.countries, record.countries)
+            if merged == countries.merge(site.countries):
+                continue
+            if not site.countries:
                 filled += 1
             else:
                 changed.append(
                     {
                         "domain": record.domain,
-                        "old": countries.name(site.country),
-                        "new": countries.name(record.country),
+                        "old": ", ".join(countries.name(c) for c in site.countries),
+                        "new": ", ".join(countries.name(c) for c in merged or ()),
                     }
                 )
         return {
@@ -368,13 +371,13 @@ def load_state(
     price_ids: dict[int, int] = {}
     for domain_chunk in _chunks(domains):
         rows = Site.all_objects.filter(domain__in=domain_chunk).values_list(
-            "id", "domain", "is_deleted", "price_id", "country"
+            "id", "domain", "is_deleted", "price_id", "countries"
         )
-        for site_id, domain, is_deleted, price_id, country in rows:
+        for site_id, domain, is_deleted, price_id, site_countries in rows:
             if is_deleted:
                 deleted[domain] = site_id
                 continue
-            sites[domain] = SiteState(site_id, domain, country=country)
+            sites[domain] = SiteState(site_id, domain, countries=site_countries)
             if price_id is not None:
                 price_ids[site_id] = price_id
     blocked_site_ids = blocked_ids(state.id for state in sites.values())

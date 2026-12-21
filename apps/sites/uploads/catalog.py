@@ -15,6 +15,7 @@ Collaborator: TF, CF, DA, общий трафик и остальное видн
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from apps.sites import countries
 from apps.sites.importing.languages import language_code
 from apps.sites.models import PlacementType
 from apps.sites.uploads import values
@@ -39,6 +40,9 @@ GRAY = "Sensitive topics price, EUR"
 DR = "DR"
 TRAFFIC = "Organic traffic"
 KEYWORDS = "Keywords"
+# Страны аудитории площадки списком (ADR-089): «Ukraine,Kazakhstan,Germany». Не
+# обязательна — в старых выгрузках её нет; остаётся и в «прочих данных».
+COUNTRY = "Country"
 
 REQUIRED = (
     DOMAIN, COLLABORATOR_URL, CATEGORY, LANGUAGES, SITE_TYPE, SPECIAL, LINK_TYPE,
@@ -287,6 +291,9 @@ def _record(
     if site_type is not None and site_type not in SITE_TYPES:
         unknown.add(unknown.site_types, site_type)
     marks = show(cell(MARKS_AS_AD)).lower()
+    found, unknown_countries = (
+        countries.find_all(show(row.get(index[COUNTRY]))) if COUNTRY in index else ([], [])
+    )
     card: dict[str, object] = {
         "source": SOURCE,
         "collaborator_url": show(cell(COLLABORATOR_URL)) or None,
@@ -314,4 +321,6 @@ def _record(
         extra={header: show(row.get(i)) for header, i in extra if not is_blank(row.get(i))},
         link_type=values.parse_link_type(cell(LINK_TYPE)),
         card=card,
+        countries=found,
+        countries_unknown=unknown_countries,
     )

@@ -203,6 +203,23 @@
     });
     sync();
 
+    // Страны площадок по имени файла (ADR-089): «collaborator.pro-… 12_27_USA.csv» →
+    // США. Только пока страны не выбраны руками.
+    var guess = form.querySelector("[data-guess-countries]");
+    var fileInput = form.querySelector("input[type=file]");
+    if (guess && fileInput) {
+      fileInput.addEventListener("change", function () {
+        var file = fileInput.files && fileInput.files[0];
+        var found = file && /[_\s-]([A-Za-z]{2,3})\.(csv|xlsx?)$/i.exec(file.name);
+        if (!found || guess.selectedOptions.length) return;
+        var code = { usa: "us", uk: "gb" }[found[1].toLowerCase()] || found[1].toLowerCase();
+        var option = Array.prototype.find.call(guess.options, function (o) { return o.value === code; });
+        if (!option) return;
+        option.selected = true;
+        guess.dispatchEvent(new Event("seo:refresh"));
+      });
+    }
+
     var progress = form.querySelector("[data-upload-progress]");
     var bar = form.querySelector("[data-upload-bar]");
     var text = form.querySelector("[data-upload-text]");

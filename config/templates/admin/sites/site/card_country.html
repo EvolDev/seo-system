@@ -1,15 +1,17 @@
 {% comment %}
-Выбор страны площадки (ADR-082) — плитка «Страна» карточки подгружает его по ✎
-(seo/site-card.js): 249 стран с каждой карточкой удваивали её вес. Выбор с
-флагами и поиском — seo/country-picker.js, сохраняется сразу при выборе
-(data-site-country, data-card-form — панель покажет обновлённую карточку).
+Выбор стран площадки (ADR-082, ADR-089) — плитка «Страны» карточки подгружает его по ✎
+(seo/site-card.js): 249 стран с каждой карточкой удваивали её вес. Выбор нескольких
+с флагами и поиском — seo/country-picker.js; сохраняется кнопкой (data-card-form —
+панель покажет обновлённую карточку), «Отмена» возвращает плитку как была.
 {% endcomment %}
-<form method="post" action="{{ country_url }}" data-card-form class="seo-inline-form">{% csrf_token %}
-  <div class="seo-country" data-country-picker data-label="Страна площадки" data-placeholder="Бразилия, br…">
-    <select name="country" data-site-country aria-label="Страна площадки">
-      <option value=""{% if not site.country %} selected{% endif %}>не указана</option>
-      {% for country in all_countries %}<option value="{{ country.code }}"{% if country.code == site.country %} selected{% endif %} data-search="{{ country.search }}"{% if country.flag %} data-flag="{{ country.flag }}"{% endif %}>{{ country.label }}</option>{% endfor %}
+<form method="post" action="{{ country_url }}" data-card-form class="seo-inline-form seo-card-countries-form">{% csrf_token %}
+  <div class="seo-country" data-country-picker data-label="Страны площадки" data-placeholder="Добавить страну: Бразилия, br…">
+    <select name="countries" multiple aria-label="Страны площадки">
+      {% for country in all_countries %}<option value="{{ country.code }}"{% if country.code in site.countries %} selected{% endif %} data-search="{{ country.search }}"{% if country.flag %} data-flag="{{ country.flag }}"{% endif %}>{{ country.label }}</option>{% endfor %}
     </select>
   </div>
-  <noscript><button type="submit">Сохранить</button></noscript>
+  <div class="seo-card-countries-actions">
+    <button type="submit" class="seo-btn seo-btn-primary">Сохранить</button>
+    <button type="button" class="seo-btn" data-country-cancel>Отмена</button>
+  </div>
 </form>

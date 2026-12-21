@@ -127,5 +127,21 @@ body.admin-interface input.seo-country-input {
 .seo-country-list li.seo-active { background: var(--darkened-bg, #f0f2f5); }
 .seo-country-list li.seo-chosen { font-weight: 600; color: var(--seo-accent-text, var(--link-fg, #2a65a8)); }
 .seo-country-list li.seo-country-none { cursor: default; padding-left: 10px; }
+/* Несколько стран (ADR-089): отмеченные — плашками в поле, поле растёт в высоту. */
+.seo-country-multi { flex-wrap: wrap; padding-top: 3px; padding-bottom: 3px; }
+.seo-country-multi input.seo-country-input { min-width: 8rem; height: 28px; }
+.seo-country-chips { display: contents; }
+.seo-country-chip {
+  display: inline-flex; align-items: center; gap: 4px; margin: 2px 4px 2px 0; padding: 2px 4px 2px 8px;
+  border-radius: 999px; background: var(--darkened-bg, #f0f2f5); color: var(--body-fg, #333);
+  font-size: 0.8125rem; line-height: 1.4; white-space: nowrap;
+}
+.seo-country-chip .seo-flag { margin: 0; }
+button.seo-country-chip-x {
+  display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--body-quiet-color, #888);
+  font-size: 14px; line-height: 1; cursor: pointer;
+}
+button.seo-country-chip-x:hover { background: var(--hairline-color, #ddd); color: var(--body-fg, #333); }
 /* В колонке фильтров — во всю ширину, как выпадающие фильтры темы. */
 #changelist-filter .seo-region-filter .seo-country { display: block; width: auto; margin: 0 0 4px; }

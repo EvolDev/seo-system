@@ -123,6 +123,7 @@
     var tile = button.closest(".seo-card-country");
     var place = tile && tile.querySelector("dd");
     if (!place) return;
+    var before = place.innerHTML;
     fetch(button.getAttribute("data-country-edit"), { credentials: "same-origin" })
       .then(function (response) {
         if (!response.ok) throw new Error(String(response.status));
@@ -132,6 +133,14 @@
         if (!place.isConnected) return;
         place.innerHTML = html;
         tile.classList.add("is-editing");
+        // «Отмена» — плитка как была, без запроса (ADR-089: страны сохраняет кнопка).
+        var cancel = place.querySelector("[data-country-cancel]");
+        if (cancel) {
+          cancel.addEventListener("click", function () {
+            place.innerHTML = before;
+            tile.classList.remove("is-editing");
+          });
+        }
         var picker = place.querySelector("[data-country-picker]");
         if (!picker || !window.seoCountryPicker) return;
         window.seoCountryPicker(picker);
@@ -198,7 +207,7 @@
       }
     });
 
-    // Тип ссылки и страна площадки (ADR-082) сохраняются сразу при выборе.
+    // Тип ссылки сохраняется сразу при выборе; страны площадки — кнопкой (ADR-089).
     document.addEventListener("change", function (event) {
       var field = event.target;
       if (!field.matches || !field.matches("[data-link-type], [data-site-country]") || !cardOf(field)) return;

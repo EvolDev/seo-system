@@ -21,7 +21,8 @@ from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
 from django.contrib.admin.views.main import ChangeList
-from django.db import models
+from django.core.exceptions import EmptyResultSet
+from django.db import connection, models
 from django.db.models import Case, Count, Exists, F, Max, OuterRef, Q, Subquery, Value, When
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast
@@ -228,6 +229,47 @@ class WorkingLinkTypeFilter(admin.SimpleListFilter):
         return queryset
 
 
+class CountriesSelect(forms.SelectMultiple):
+    """Несколько стран с флагами и поиском (ADR-089): seo/country-picker.js поверх списка."""
+
+    def create_option(self, name: str, value: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        option = super().create_option(name, value, *args, **kwargs)
+        country = countries.get(str(value))
+        if country is not None:
+            option["attrs"]["data-search"] = country.search
+            if country.flag:
+                option["attrs"]["data-flag"] = country.flag
+        return option
+
+    def render(self, name: str, value: Any, attrs: Any = None, renderer: Any = None) -> SafeString:
+        select = super().render(name, value, attrs, renderer)
+        return format_html(
+            '<div class="seo-country" data-country-picker data-auto data-label="Страны площадки"'
+            ' data-placeholder="Добавить страну: Бразилия, br…">{}</div>',
+            select,
+        )
+
+
+class CountriesField(forms.TypedMultipleChoiceField):
+    """Страны площадки кодами по алфавиту; ничего не выбрано — None, как в базе."""
+
+    widget = CountriesSelect
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("choices", lambda: [(c.code, c.label) for c in countries.all_countries()])
+        super().__init__(**kwargs)
+
+    def to_python(self, value: Any) -> list[str]:
+        return [str(code).strip().lower() for code in super().to_python(value)]
+
+    def clean(self, value: Any) -> list[str] | None:
+        return countries.merge(super().clean(value))
+
+    def has_changed(self, initial: Any, data: Any) -> bool:
+        return countries.merge(initial) != countries.merge(data)
+
+
 @admin.register(Site)
 class SiteAdmin(RecordAdmin):
     """Каталог площадок — факты о площадке. Цены и заметки — в её карточке."""
@@ -252,7 +294,11 @@ class SiteAdmin(RecordAdmin):
     inlines = (ProductSiteInline,)
 
     class Media:
-        css: ClassVar[dict[str, tuple[Css, ...]]] = {"all": (Css("seo/offers.css"),)}
+        css: ClassVar[dict[str, tuple[Css, ...]]] = {
+            "all": (Css("seo/offers.css"), Css("flags/sprite-hq.css"))
+        }
+        # Выбор стран площадки в «Фактах о площадке» (ADR-089).
+        js = (Js("seo/country-picker.js"),)
 
     def get_queryset(self, request: HttpRequest) -> models.QuerySet[Site]:
         # Менеджер по умолчанию прячет удалённые; здесь их скрывает
@@ -281,16 +327,11 @@ class SiteAdmin(RecordAdmin):
     def formfield_for_dbfield(
         self, db_field: "models.Field[Any, Any]", request: HttpRequest, **kwargs: Any
     ) -> forms.Field | None:
-        # Страна площадки (ADR-082) — из справочника, а не текстом: код строчными,
-        # как её пишут загрузка и карточка, иначе фильтр «Страна площадки» её не найдёт.
-        if db_field.name == "country":
-            known = [(country.code, country.label) for country in countries.all_countries()]
-            return forms.TypedChoiceField(
-                label=str(db_field.verbose_name).capitalize(),
-                required=False,
-                empty_value=None,
-                choices=[("", "не указана"), *known],
-            )
+        # Страны площадки (ADR-089) — из справочника, а не текстом: коды строчными,
+        # как их пишут загрузка и карточка, иначе фильтр «Страна площадки» их не найдёт.
+        # Выбор нескольких с флагами и поиском — seo/country-picker.js.
+        if db_field.name == "countries":
+            return CountriesField(label=str(db_field.verbose_name).capitalize())
         return super().formfield_for_dbfield(db_field, request, **kwargs)
 
     def _claim(self, request: HttpRequest, site: Site) -> HttpResponse | None:
@@ -649,9 +690,9 @@ class SiteAdmin(RecordAdmin):
         return self._back_to_card(request, object_id)
 
     def card_country_view(self, request: HttpRequest, object_id: int) -> HttpResponse:
-        """Страна площадки выбором в карточке (ADR-082); пусто — «не указана».
+        """Страны площадки выбором в карточке (ADR-089); ничего не выбрано — «не указана».
 
-        GET — сам выбор: плитка «Страна» подгружает его по ✎, а не с каждой
+        GET — сам выбор: плитка «Страны» подгружает его по ✎, а не с каждой
         карточкой (249 стран удваивали её вес). POST — сохранить.
         """
         site = get_object_or_404(Site.all_objects, pk=object_id)
@@ -667,11 +708,11 @@ class SiteAdmin(RecordAdmin):
         refusal = self._claim(request, site)
         if refusal is not None:
             return refusal
-        value = (request.POST.get("country") or "").strip().lower() or None
-        if value is not None and not countries.is_known(value):
+        value = countries.merge(request.POST.getlist("countries"))
+        if value is not None and not all(countries.is_known(code) for code in value):
             return JsonResponse({"error": "Неизвестная страна."}, status=400)
-        if site.country != value:
-            Site.all_objects.filter(pk=site.pk).update(country=value, updated_at=timezone.now())
+        if countries.merge(site.countries) != value:
+            Site.all_objects.filter(pk=site.pk).update(countries=value, updated_at=timezone.now())
         return self._back_to_card(request, object_id)
 
     def card_keep_view(self, request: HttpRequest, object_id: int) -> HttpResponse:
@@ -949,10 +990,17 @@ def _card_context(
         "note_url": reverse("admin:sites_site_card_note", args=[site.pk]),
         "add_offer_url": reverse("admin:sites_siteprice_add") + f"?site={site.pk}",
         "change_url": reverse("admin:sites_site_change", args=[site.pk]),
-        # Страна площадки (ADR-082): плитка «Страна», выбор — по ✎ (card_country_view).
+        # Страны площадки (ADR-089): плитка «Страны», выбор — по ✎ (card_country_view).
         "country_url": reverse("admin:sites_site_card_country", args=[site.pk]),
-        "country_flag": countries.flag_html(site.country),
-        "country_name": countries.name(site.country) if site.country else "",
+        # Одна страна — названием, несколько — кодами: плитка узкая (ADR-089).
+        "site_countries": [
+            {
+                "flag": countries.flag_html(code),
+                "name": countries.name(code),
+                "short": countries.name(code) if len(site.countries or ()) == 1 else code.upper(),
+            }
+            for code in site.countries or ()
+        ],
     }
 
 
@@ -2476,13 +2524,13 @@ class RegionFilter(admin.SimpleListFilter):
 
 
 class SiteCountryFilter(MultiChoiceFilter):
-    """Страна площадки (ADR-082): что о ней говорит продавец или человек в карточке.
+    """Страна площадки (ADR-082, ADR-089): что о ней говорит каталог, загрузка или карточка.
 
     Не «Регион» (ADR-045): тот — трафик по странам из Ahrefs, строки не отбирает.
-    Отметить можно несколько — «Бразилия» и «Португалия». В пунктах — страны,
-    которые есть у площадок базы, с числом площадок в списке, и «Не указана»:
-    иначе, сняв одну страну, человек терял бы и все площадки, страна которых
-    неизвестна.
+    Отметить можно несколько — «Бразилия» и «Португалия»; площадка подходит, если
+    среди её стран есть любая из отмеченных. В пунктах — страны, которые есть у
+    площадок базы, с числом площадок в списке, и «Не указана»: иначе, сняв одну
+    страну, человек терял бы и все площадки, страна которых неизвестна.
     """
 
     title = "страна площадки"
@@ -2491,8 +2539,12 @@ class SiteCountryFilter(MultiChoiceFilter):
     _counted: dict[str, int] | None = None
 
     def lookups(self, request: HttpRequest, model_admin: Any) -> list[tuple[str, str]]:
-        codes = Site.objects.exclude(country__isnull=True).values_list("country", flat=True)
-        present = {code for code in codes.distinct().order_by() if code}
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT DISTINCT unnest(countries) FROM sites"
+                " WHERE NOT is_deleted AND countries IS NOT NULL"
+            )
+            present = {str(code) for (code,) in cursor.fetchall() if code}
         known = [(c.code, c.label) for c in countries.all_countries() if c.code in present]
         # Код не из справочника — не прячем: так его видно и можно исправить.
         odd = [(code, code.upper()) for code in sorted(present - {c for c, _ in known})]
@@ -2518,20 +2570,26 @@ class SiteCountryFilter(MultiChoiceFilter):
     def _counts(self, changelist: Any) -> dict[str, int]:
         """Страна → площадок в списке со всеми фильтрами, кроме этого. Один запрос."""
         rows = _rows_without(self, changelist, self.request)
-        found = (
-            Site.all_objects.filter(pk__in=rows.values("site_id"))
-            .order_by()
-            .values("country")
-            .annotate(sites=Count("pk"))
-            .values_list("country", "sites")
-        )
-        return {code or self.unknown: sites for code, sites in found}
+        chosen = Site.all_objects.filter(pk__in=rows.values("site_id")).order_by()
+        try:
+            sql, params = chosen.values("pk").query.sql_with_params()
+        except EmptyResultSet:  # отбор заведомо пустой — например, неизвестный продукт
+            return {}
+        # Площадка с двумя странами считается у каждой — одним запросом.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT code, count(*) FROM (SELECT unnest("
+                "coalesce(nullif(s.countries, '{}'), ARRAY[NULL]::varchar[])) AS code"
+                f" FROM sites s WHERE s.id IN ({sql})) x GROUP BY code",
+                params,
+            )
+            return {code or self.unknown: int(sites) for code, sites in cursor.fetchall()}
 
     def narrow(self, queryset: Any, values: list[str]) -> Any:
         codes = [value for value in values if value != self.unknown]
-        condition = Q(site__country__in=codes)
+        condition = Q(site__countries__overlap=codes)
         if self.unknown in values:
-            condition |= Q(site__country__isnull=True)
+            condition |= Q(site__countries__isnull=True) | Q(site__countries=[])
         return queryset.filter(condition)
 
 

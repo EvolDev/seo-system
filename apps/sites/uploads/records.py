@@ -38,10 +38,10 @@ class Record:
     link_type: str | None = None
     link_types: dict[PlacementType, str | None] = field(default_factory=dict)
     note: str | None = None
-    # Страна площадки (ADR-082): код по справочнику; не узнали — значение из файла
-    # в `country_unknown`, страну не пишем, строка не ошибка.
-    country: str | None = None
-    country_unknown: str | None = None
+    # Страны площадки (ADR-082, ADR-089): коды по справочнику, по алфавиту; не
+    # узнали — названия из файла в `countries_unknown`, их не пишем, строка не ошибка.
+    countries: list[str] = field(default_factory=list)
+    countries_unknown: list[str] = field(default_factory=list)
     extra: dict[str, str] = field(default_factory=dict)  # заголовок → значение
     card: dict[str, object] | None = None  # факты карточки — только из каталога
 
@@ -113,7 +113,9 @@ def merge_duplicates(records: Sequence[Record]) -> tuple[list[Record], list[Dupl
                 if service not in offers or cents < offers[service]:
                     offers[service] = cents
                     link_types[service] = record.link_types.get(service, record.link_type)
-        merged.append(replace(first, offers=offers, link_types=link_types))
+        # Страны строк одной площадки складываются (ADR-089).
+        found = sorted({code for record in group for code in record.countries})
+        merged.append(replace(first, offers=offers, link_types=link_types, countries=found))
         duplicates.append(
             Duplicate(
                 domain=domain,
@@ -178,9 +180,7 @@ def _price_row(row: Row, columns: Mapping[Field, Column], extra: Sequence[Column
     record.note = None if is_blank(note) else show(note)
     country = cell(Field.COUNTRY)
     if not is_blank(country):
-        record.country = countries.find(show(country))
-        if record.country is None:
-            record.country_unknown = show(country)
+        record.countries, record.countries_unknown = countries.find_all(show(country))
     for column in extra:
         value = row.get(column.index)
         if not is_blank(value):
