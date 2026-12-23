@@ -78,7 +78,9 @@ header { gap: 2px; }
 #hint { margin: 0 6px; }
 .icon.on { color: var(--link); }
 .icon.on svg { fill: currentColor; }
-#pins { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+#bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+#project { font: inherit; font-weight: 600; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; }
+#pins { display: contents; }
 #pins button { max-width: 48%; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pins button:hover { background: var(--hover); }
 #pins button[aria-current="true"] { border-color: var(--link); color: var(--link); }

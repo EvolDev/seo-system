@@ -1,15 +1,17 @@
-/* Настройки: откуда панель берёт данные. «Линкбилдинг» — таблица и лист на каждый продукт,
- * таблицы продавцов — списком. Читаются только они; у каждого человека в браузере — свои. */
+/* Настройки: с каким продуктом работаем (выбор вверху панели) и откуда берём данные:
+ * «Линкбилдинг» — таблица и лист продукта, таблицы продавцов — списком. Читаются только
+ * они; у каждого человека в браузере — свои. */
 "use strict";
 
-// books: продукт → { table, title, sheet, map, template }; vendors: [{ table, title, map }].
+// project — выбранный продукт; books: продукт → { table, title, sheet, map, template }; vendors: [{ table, title, map }].
 // map — колонки, которые указал человек: { "Источник": "Source" }, пусто — такой колонки нет.
 let settings = { books: {}, vendors: [] };
 // Что знаем об открытой системе: адрес, продукты и выбранный в шапке.
 let seo = { url: "", product: "", products: ["Convertio", "Clideo"] };
-// Продукт в шапке вкладки и вкладки, где он уже не тот: выбрали другой, а страницу не обновили.
+// Продукт в шапке каждой вкладки системы. Их бывает несколько, и на старой он уже не тот:
+// known — откуда и когда (at) узнали нынешний, раньше загруженным страницам не верим.
 const shownIn = new Map();
-const outdated = new Map();
+let known = { origin: "", at: 0 };
 let settingsOpen = false;
 // Таблицы из открытых и закреплённых вкладок: [{ table, title }].
 let openTables = [];
@@ -28,7 +30,8 @@ const idOf = (table) => /\/d\/([\w-]+)/.exec(table || "")?.[1] || "";
 const entries = () => [...Object.values(settings.books), ...settings.vendors];
 const entryOf = (table) => entries().find((entry) => idOf(entry.table) === idOf(table));
 const booksAt = (table) => Object.keys(settings.books).filter((name) => settings.books[name].table === table);
-const workingProduct = () => seo.product || Object.keys(settings.books)[0] || "";
+const workingProduct = () => settings.project || seo.product || Object.keys(settings.books)[0] || seo.products[0] || "";
+const outdated = (tabId) => shownIn.has(tabId) && shownIn.get(tabId) !== seo.product;
 const titleAt = (table) => openTables.find((one) => one.table === table)?.title || entryOf(table)?.title || read.get(table)?.title || "Без названия";
 
 /* Адрес таблицы: у указанной в настройках — тот, что там. */
@@ -81,17 +84,19 @@ const vendorSheet = (list) => [...list].sort((a, b) => lackingIn(a.titles, REQUI
 function needsNow() {
   const list = [];
   const setUp = (text, label = "Указать") => void list.push({ text, label, act: () => openSettings(true) });
-  const books = Object.keys(settings.books);
+  const name = workingProduct();
   const withVendors = ["invoice", "sheet"].includes(current?.kind);
-  if (!books.length && !settings.vendors.length) setUp("Не указаны рабочие таблицы");
+  if (!entries().length) setUp("Не указаны рабочие таблицы");
   else {
-    if (!books.length) setUp("Не указан «Линкбилдинг»");
-    else if (seo.product && !settings.books[seo.product]) setUp(`Не указан «Линкбилдинг» ${seo.product}`);
+    if (!settings.books[name]) setUp(`Не указан «Линкбилдинг» ${name}`);
     if (withVendors && !settings.vendors.length) setUp("Не указаны таблицы продавцов");
   }
-  for (const name of books) if (bookTrouble(name)) setUp(`«Линкбилдинг» ${name}: ${bookTrouble(name)}`, "Настройки");
+  if (settings.books[name] && bookTrouble(name)) setUp(`«Линкбилдинг» ${name}: ${bookTrouble(name)}`, "Настройки");
   if (withVendors) for (const vendor of settings.vendors) if (vendorTrouble(vendor)) setUp(`${shortName(titleAt(vendor.table))}: ${vendorTrouble(vendor)}`, "Настройки");
-  if (outdated.has(current?.id)) list.push({ text: `В системе уже выбран ${seo.product}, а страница ещё показывает ${outdated.get(current.id)}`, label: "Обновить", act: () => chrome.tabs.reload(current.id) });
+  if (outdated(current?.id)) list.push({ text: `В системе уже выбран ${seo.product}, а страница ещё показывает ${shownIn.get(current.id)}`, label: "Обновить", act: () => chrome.tabs.reload(current.id) });
+  if (seo.product && seo.product !== name && ["system", "placed", "one", "sheet"].includes(current?.kind)) {
+    list.push({ text: `В системе выбран ${seo.product}, а здесь ${name}`, label: `Перейти на ${seo.product}`, act: () => chooseProject(seo.product) });
+  }
   if (!seoState) list.push({ text: "SEO-система не открыта", label: seo.url && "Открыть", act: () => chrome.tabs.create({ url: seo.url }) });
   if (seoState === "login") list.push({ text: "Войди в SEO-систему: она ждёт пароль" });
   return list;
@@ -110,6 +115,26 @@ function drawNeeds() {
     button.type = "button";
     button.onclick = act;
   }
+}
+
+/* Выбор вверху панели. Перерисовываем, только если список другой: иначе он закрылся бы. */
+let projects = "";
+function drawProject() {
+  const select = $("project");
+  const names = [...new Set([...seo.products, ...Object.keys(settings.books)])];
+  if (projects !== names.join("|")) {
+    projects = names.join("|");
+    select.replaceChildren();
+    for (const name of names) add(select, "option", name);
+  }
+  select.value = workingProduct();
+}
+
+async function chooseProject(name) {
+  settings.project = name;
+  if (current) current.stale = true;
+  await saveSettings();
+  await refresh();
 }
 
 /* ---------- Хранение ---------- */
@@ -164,28 +189,35 @@ async function learnSeo(tab) {
     func: () => {
       const select = document.querySelector('select[name="working_product"]');
       const nameOf = (option) => option.textContent.trim();
-      return select && { product: select.selectedOptions[0] ? nameOf(select.selectedOptions[0]) : "", products: [...select.options].map(nameOf) };
+      return select && { loaded: performance.timeOrigin, product: select.selectedOptions[0] ? nameOf(select.selectedOptions[0]) : "", products: [...select.options].map(nameOf) };
     },
   }).then(([{ result }]) => result, () => null);
-  if (!found) return;
-  shownIn.set(tab.id, found.product);
-  if (outdated.get(tab.id) === found.product) delete found.product;
-  else outdated.delete(tab.id);
+  if (!found?.product) return;
+  const { loaded, product, products } = found;
   const { origin, port, pathname } = new URL(tab.url);
+  // Продукт меняют и без перезагрузки: тогда страница старая, а выбор на ней новый.
+  const switched = shownIn.has(tab.id) && shownIn.get(tab.id) !== product;
+  shownIn.set(tab.id, product);
+  const trusted = switched || origin !== known.origin || loaded >= known.at;
+  if (trusted) known = { origin, at: switched ? Date.now() : loaded };
   // Адрес с портом — тестовый стенд: рабочий адрес им не затираем.
-  await rememberSeo({ ...found, url: port && seo.url ? seo.url : `${origin}/${pathname.split("/")[1]}/` });
+  await rememberSeo({ products, url: port && seo.url ? seo.url : `${origin}/${pathname.split("/")[1]}/`, ...(trusted && { product }) });
 }
 
 /* Система ответила про другой продукт, чем показывает страница: верим системе. */
-async function correctSeo(tabId, product) {
-  if (shownIn.get(tabId) === product) outdated.delete(tabId);
-  else outdated.set(tabId, shownIn.get(tabId));
+async function correctSeo(product) {
+  known.at = Date.now();
   await rememberSeo({ product });
 }
 
 async function rememberSeo(news) {
   const next = { ...seo, ...news };
   if (JSON.stringify(next) === JSON.stringify(seo)) return;
+  // В шапке системы выбрали другой продукт — панель идёт следом.
+  if (next.product !== seo.product && (seo.product || !settings.project)) {
+    settings.project = next.product;
+    await saveSettings();
+  }
   seo = next;
   if (current) current.stale = true;
   await chrome.storage.local.set({ seo });
@@ -242,7 +274,10 @@ async function addTable(table) {
     raw = { table, sheets };
     const list = sheets.filter((sheet) => sheet.rows.length).map(overviewOf);
     const main = list.find((sheet) => sheet.fits);
-    const name = main && (main.product || workingProduct() || seo.products[0]);
+    // Сначала — выбранный продукт, если его лист тут есть, потом тот, чья таблица. Занято у
+    // обоих — спросим, заменить ли.
+    const own = [workingProduct(), main?.product].filter((one) => one && bestSheet(list, one));
+    const name = own.find((one) => !settings.books[one]) || own[0];
     if (name && settings.books[name]) strange.set(table, { title, name });
     else if (name) settings.books[name] = { table, title, sheet: bestSheet(list, name), map: {}, template: "" };
     else if (sheets.some((sheet) => placements(sheet))) settings.vendors.push({ table, title, map: {} });
@@ -320,9 +355,8 @@ async function openTable(table) {
 }
 
 function drawSettings(box) {
-  add(box, "h2", "«Линкбилдинг» каждого продукта");
   const tables = new Map([...entries(), ...openTables].map(({ table }) => [table, shortBook(titleAt(table))]));
-  for (const name of new Set([...seo.products, ...Object.keys(settings.books)])) drawBookSettings(box, name, tables);
+  drawBookSettings(box, workingProduct(), tables);
   if (!openTables.length) add(box, "p", "Нужной таблицы нет в списке — открой её в соседней вкладке.", "muted lead");
 
   add(add(box, "h2", "Таблицы продавцов"), "span", settings.vendors.length ? ` ${settings.vendors.length}` : "");
@@ -348,14 +382,14 @@ function drawBookSettings(box, name, tables) {
   const result = entry && read.get(entry.table);
   const part = add(box, "section", "", "source");
   const head = add(part, "div", "", "source-head");
-  add(head, "b", name);
+  add(head, "b", `«Линкбилдинг» ${name}`);
   const rows = result?.books?.[name]?.rows;
   add(head, "span", entry && reading.has(entry.table) ? "Читаю…" : rows ? `строк ${rows.length} · ${timeOf(result.at)}` : "", "muted");
   if (entry) addIcon(head, "refresh", "Прочитать таблицу заново", () => readTable(entry.table));
-  addSelect(part, `${name}: таблица`, [["", "Не указан"], ...tables], entry?.table || "", (table) => setBook(name, table));
+  addSelect(part, "«Линкбилдинг»: таблица", [["", "Не указан"], ...tables], entry?.table || "", (table) => setBook(name, table));
   if (!entry) return;
   const list = result?.list?.length ? [...result.list].sort((a, b) => b.fits - a.fits) : [{ name: entry.sheet }].filter((one) => one.name);
-  addSelect(part, `${name}: лист`, [...(entry.sheet ? [] : [["", "Выбери лист"]]), ...list.map((sheet) => [sheet.name, sheet.name])], entry.sheet, (sheet) => {
+  addSelect(part, "«Линкбилдинг»: лист", [...(entry.sheet ? [] : [["", "Выбери лист"]]), ...list.map((sheet) => [sheet.name, sheet.name])], entry.sheet, (sheet) => {
     Object.assign(entry, { sheet, map: {} });
     parseAgain(entry.table);
   });
@@ -417,5 +451,6 @@ function drawStrange(box, table) {
     act();
   };
   say("Таблица продавца", assign(() => addVendor(table)));
-  for (const free of seo.products.filter((one) => !settings.books[one])) say(`«Линкбилдинг» ${free}`, assign(() => setBook(free, table)));
+  const own = workingProduct();
+  if (!settings.books[own]) say(`«Линкбилдинг» ${own}`, assign(() => setBook(own, table)));
 }

@@ -80,8 +80,8 @@ async function askSystem(tabId, id = "", twice = false) {
     if (result.error) throw new Error(result.error);
     if (result.other) {
       // Продукт переключили в другой вкладке, а эта его ещё не показала.
-      await correctSeo(tabId, result.product);
-      if (!twice && (await readBook(false))) await askSystem(tabId, "", true);
+      await correctSeo(result.product);
+      if (!twice && workingProduct() === result.product && (await readBook(false))) await askSystem(tabId, "", true);
       return;
     }
     const answer = placedOf(result);
@@ -186,9 +186,10 @@ function notReady(box) {
   }
   if (placedError) add(box, "p", placedError, "no");
   const name = workingProduct();
-  // Не указан, нет листа или колонки — об этом строка вверху панели, там же кнопка в настройки.
-  if (settings.books[name] && !bookTrouble(name)) return false;
-  add(box, "p", `Сверить не с чем: нужен «Линкбилдинг»${name ? ` ${name}` : ""}.`, "muted");
+  // Почему нельзя сверить, говорит строка вверху панели, там же кнопка.
+  const other = seo.product && seo.product !== name;
+  if (!other && settings.books[name] && !bookTrouble(name)) return false;
+  add(box, "p", other ? `Чтобы сверить ${name}, выбери его в шапке системы.` : `Сверить не с чем: нужен «Линкбилдинг» ${name}.`, "muted");
   return true;
 }
 
@@ -256,9 +257,11 @@ function copyFixes(pair, book) {
 
 /* Открыта сама таблица; names — продукты, чей «Линкбилдинг» в ней ведут. */
 function drawBook(box, names) {
-  if (!placed) return void add(box, "p", "Открой в системе «Размещения» и нажми там «Сверить с «Линкбилдингом»».", "muted");
-  if (names.includes(placed.product)) return drawCompare(box);
-  add(box, "p", `Размещения собраны для ${placed.product || "другого продукта"}, а это таблица ${names.join(" и ")}. Выбери её продукт в шапке системы и нажми ↻`, "no");
+  if (!names.includes(workingProduct())) {
+    return void addCopy(box, `Перейти на ${names[0]}`, `Это «Линкбилдинг» ${names[0]}, а вверху выбран ${workingProduct()}.`, () => chooseProject(names[0]));
+  }
+  if (placedNow()) return drawCompare(box);
+  add(box, "p", "Открой в системе «Размещения» и нажми там «Сверить с «Линкбилдингом»».", "muted");
 }
 
 function drawCompare(box) {

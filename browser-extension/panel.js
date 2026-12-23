@@ -153,6 +153,7 @@ async function refresh() {
   }
   noticeTables(tabs);
   show(tab);
+  drawProject();
   drawNeeds();
   drawPins(tab, await chrome.tabs.query({}));
   const [summary, box] = $("tabs").children;
@@ -204,7 +205,7 @@ function noticeTables(tabs) {
 
 // Таблица одна и та же, на какой бы лист и ячейку ни указывал адрес.
 const pinKey = (url) => exportUrl(url) || url;
-const shortName = (title) => title.replace(/\.xlsx$/i, "").replace(/ [-–] Convertio(\.co)?$/i, "");
+const shortName = (title) => title.replace(/\.xlsx$/i, "").replace(/ [-–] (Convertio|Clideo)(\.com?)?$/i, "");
 
 /* Вкладка закреплённой страницы: та же страница, а если на ней ушли дальше — та же вкладка. */
 function tabOf(pin, tabs) {
@@ -684,6 +685,7 @@ function byStatus(rows) {
 function draw() {
   if (!current) return;
   const { kind, table } = current;
+  drawProject();
   drawNeeds();
   $("settings").classList.toggle("on", settingsOpen);
   $("tabs").hidden = settingsOpen;
@@ -764,6 +766,7 @@ function drawList(box, table, sheet, list) {
 $("read").append(icon("refresh"));
 $("pin").append(icon("pin"));
 $("settings").append(icon("settings"));
+$("project").onchange = (event) => chooseProject(event.target.value);
 $("settings").onclick = () => openSettings(!settingsOpen);
 $("auto").firstElementChild.onchange = (event) => chrome.storage.local.set({ auto: event.target.checked });
 
@@ -808,7 +811,7 @@ $("read").onclick = run;
 chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onRemoved.addListener((id) => {
   visits.delete(id);
-  for (const list of [shownIn, outdated]) list.delete(id);
+  shownIn.delete(id);
   invoices.delete(id);
   refresh();
 });

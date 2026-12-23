@@ -23,7 +23,10 @@
   <button type="button" id="read" class="icon" title="Прочитать таблицу заново" aria-label="Прочитать таблицу заново" hidden></button>
   <button type="button" id="settings" class="icon" title="Настройки: какие таблицы читать" aria-label="Настройки"></button>
 </header>
-<nav id="pins" aria-label="Рабочая зона" hidden></nav>
+<div id="bar">
+  <select id="project" title="Продукт: чьи размещения и «Линкбилдинг» сверять. Меняется и сам, вслед за шапкой системы" aria-label="Продукт"></select>
+  <nav id="pins" aria-label="Рабочая зона" hidden></nav>
+</div>
 <section id="needs" aria-label="Чего не хватает" hidden></section>
 <p id="note" class="no" role="alert" hidden></p>
 <main id="result" role="status"></main>

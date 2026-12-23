@@ -330,6 +330,39 @@ def test_product_switched_in_another_tab(
     expect(needs).to_contain_text("Не указан «Линкбилдинг» Convertio")
     needs.locator("button", has_text="Обновить").click()
     expect(needs).not_to_contain_text("ещё показывает")
+    expect(panel.locator("#project")).to_have_value("Convertio")
+
+
+def test_project_is_chosen_once_at_the_top(
+    context: BrowserContext,
+    look: Callable[[Page], Page],
+    live_server: LiveServer,
+    clideo: Product,
+) -> None:
+    """Один выбор вверху: идёт за шапкой системы, меняется и здесь; настройки — только его."""
+    page = context.new_page()
+    page.goto(f"{live_server.url}/admin/placements/placement/")
+    panel = look(page)
+    project, needs = panel.locator("#project"), panel.locator("#needs")
+    expect(project).to_have_value("Clideo")
+    project.select_option("Convertio")
+    expect(needs).to_contain_text("В системе выбран Clideo, а здесь Convertio")
+    expect(panel.locator("#result")).to_contain_text("выбери его в шапке системы")
+    panel.locator("#settings").click()
+    expect(panel.locator("#result .source")).to_have_count(1)
+    expect(panel.locator("#result")).to_contain_text("«Линкбилдинг» Convertio")
+    panel.locator("#settings").click()
+    needs.locator("button", has_text="Перейти на Clideo").click()
+    expect(project).to_have_value("Clideo")
+    expect(needs).not_to_contain_text("а здесь")
+
+    # Система меняет продукт без перезагрузки страницы — панель это видит.
+    page.bring_to_front()
+    page.locator("select[name=working_product]").select_option(label="Convertio")
+    page.wait_for_timeout(500)
+    look(page)
+    expect(project).to_have_value("Convertio")
+    expect(needs).not_to_contain_text("ещё показывает")
 
 
 def test_only_listed_tables_are_read(
@@ -373,8 +406,9 @@ def test_unknown_columns_are_shown_by_hand(
     panel = look(_open(context, "odd"))
     result = panel.locator("#result")
     panel.locator("#settings").click()
-    result.get_by_label("Clideo: таблица").select_option(label="odd")
-    result.get_by_label("Clideo: лист").select_option(label="Размещения")
+    panel.locator("#project").select_option("Clideo")
+    result.get_by_label("«Линкбилдинг»: таблица").select_option(label="odd")
+    result.get_by_label("«Линкбилдинг»: лист").select_option(label="Размещения")
     expect(result).to_contain_text("Не вижу колонки «Источник», «Статус», «Месяц»")
     result.get_by_label("Колонка «Источник»").select_option(label="Кто продал")
     result.get_by_label("Колонка «Статус»").select_option(label="Состояние")
@@ -416,6 +450,6 @@ def test_tables_of_previous_version_become_settings(
     panel.reload()
     panel.locator("#settings").click()
     result = panel.locator("#result")
-    expect(result.get_by_label("Clideo: лист")).to_have_value("Размещения")
+    expect(result.get_by_label("«Линкбилдинг»: лист")).to_have_value("Размещения")
     expect(result).to_contain_text("Таблицы продавцов 1")
     assert panel.evaluate("settings.books.Clideo.template") == "7"
