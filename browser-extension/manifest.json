@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "QoL плагин",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Помощник по линкбилдингу: сверяет таблицы, счета и статьи с SEO-системой, собирает серость из Google.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAstRr9rf1q5lsRK475iCwBG+7DIEFaLM0idmSYuBvTcwrzxBbRb6ZGyP3OVpS0Ldya01JzpMxrRcdxCSkKvrWTQ9rOWEg0r+W85OUr/AGzuQ+bHhVmhOdeY/HJx9LjSnb6wsw4tv7tDaNHorIvTHPYIvwze3MQRM8UZ1ErKPouHV2TMRw+d2c1xjakPBs+DcGOPcQdl4JXQXHDWIl6AxH/HF4rfAres+6BreV7JDqr6qtWq9IMf1kKOaoY1uMHPy6NYiSAGpw4T+RxZj9KwFccw4pNmRRLnm/yDqtq0/4+Ht0MX8Q5XM53k91iY0f/K9cPElY3qWXxboxcmRUH5K66wIDAQAB",
   "minimum_chrome_version": "120",

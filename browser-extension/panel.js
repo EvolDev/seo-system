@@ -455,8 +455,9 @@ function collected() {
 
 async function checkInvoice(tabId, again) {
   await openInvoice(tabId);
-  const items = invoices.get(tabId)?.items || [];
-  if (items.length) await Promise.all([collect(again), checkArticles(items, again)]);
+  const { items = [], paid } = invoices.get(tabId) || {};
+  // Оплаченный сверять незачем: ни таблиц, ни статей не читаем.
+  if (items.length && !paid) await Promise.all([collect(again), checkArticles(items, again)]);
 }
 
 async function openInvoice(tabId) {
@@ -503,6 +504,7 @@ function drawInvoice(box) {
   }
   if (!invoice) return void add(box, "p", "Читаю счёт…", "muted");
   if (!invoice.items.length) return void add(box, "p", "Статей в счёте не вижу. Открой сам счёт и нажми ↻", "muted");
+  if (invoice.paid) return drawPaid(box, invoice);
   const { items, fee, total, currency, off } = invoice;
   const sum = cents(items.reduce((all, item) => all + item.sum, 0));
   const show = (value) => money(value, currency);
@@ -567,6 +569,19 @@ function drawInvoice(box) {
   const bar = add(box, "p", "", "pay");
   add(bar, "span", off.size ? `Без снятых: ${show(pay)}${fee ? ` + комиссия ${show(part)}` : ""}` : "Весь счёт");
   add(bar, "b", `${off.size && fee ? "≈ " : ""}${show(off.size ? cents(pay + part) : total)}`);
+}
+
+/* Счёт уже оплачен: вопросов не задаём, только что в нём было. */
+function drawPaid(box, { items, total, currency, paidOn }) {
+  add(box, "p", `Счёт оплачен${paidOn ? ` ${paidOn}` : ""}`, "verdict yes");
+  addLinks(box, items.map((item) => item.url));
+  add(add(box, "h2", "Статьи"), "span", ` ${items.length}`, "muted");
+  for (const item of items) {
+    addRow(box, item.site, item.sum ? money(item.sum, item.currency || currency) : "", "Открыть статью", () => visit(item.url));
+  }
+  const bar = add(box, "p", "", "pay");
+  add(bar, "span", "Оплачено");
+  add(bar, "b", money(total, currency));
 }
 
 /* Адреса статей столбиком, как стоят в счёте; снятые галочкой не берём. */

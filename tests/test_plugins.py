@@ -113,7 +113,7 @@ class TestArchive:
         # Версию в атрибуте <html> читает страница «Плагины» (seo/plugins.js).
         relay = (plugins.QOL.folder / "relay.js").read_text("utf-8")
         assert "dataset.qolPlugin = chrome.runtime.getManifest().version" in relay
-        assert plugins.QOL.version == "1.0.0"
+        assert plugins.QOL.version == "1.0.1"
 
 
 class TestScreen:

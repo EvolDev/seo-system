@@ -7,19 +7,23 @@ const MONEY = String.raw`([€$]?)[ \u00a0\u202f]*(${NUMBER})[ \u00a0\u202f]*(�
 // Статья: полный адрес или просто домен — в тексте счёта встречается и так и так.
 const ADDRESS = /https?:\/\/\S+|(?<![@\w./-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?(?![\w@])/gi;
 const CLOSED_BY_SELLER = ["approved", "indexing done"];
+// «1 x 188,00 €»: в русском PayPal между ними русская «х».
+const TIMES = "[xх×]";
 const cents = (sum) => Math.round(sum * 100) / 100;
 
 function parseInvoice(text) {
   const found = [...text.matchAll(ADDRESS)];
+  const blocks = [...text.matchAll(new RegExp(String.raw`(\d+)\s*${TIMES}\s*${MONEY}`, "gi"))];
   const items = [];
   found.forEach((match, index) => {
     const url = match[0].replace(/[),.;:]+$/, "");
     const rest = text.slice(match.index + match[0].length, found[index + 1]?.index);
     // Сумма — сразу за адресом; «1 x 188,00 €» — это уже следующий блок счёта.
-    const money = new RegExp(String.raw`^[\s\-–—=:(|]*${MONEY}(?![ \u00a0]*[x×]\s)`, "i").exec(rest);
+    const money = new RegExp(String.raw`^[\s\-–—=:(|]*${MONEY}(?![ \u00a0]*${TIMES}\s)`, "i").exec(rest);
     const full = /^https?:/i.test(url);
     if ((!full && !money) || /(^|\.)paypal(objects)?\.com(:\d+)?$/.test(siteOf(url).split("\\")[0])) return;
     items.push({
+      block: blocks.findLast((block) => block.index < match.index),
       url: full ? url : `https://${url}`,
       key: keyOf(full ? url : `https://${url}`),
       site: siteOf(url),
@@ -27,12 +31,26 @@ function parseInvoice(text) {
       currency: money ? currencyOf(money[1] + (money[3] || "")) : "",
     });
   });
-  const blocks = [...text.matchAll(new RegExp(String.raw`(\d+)\s*[x×]\s*${MONEY}`, "gi"))];
+  // У статьи свой блок, цена стоит над адресом: «1 x 380,00 $», ниже ссылка. Две ссылки
+  // в блоке — чья цена, не знаем.
+  for (const item of items) {
+    if (item.sum || !item.block || items.filter((other) => other.block === item.block).length > 1) continue;
+    const [, count, before, price, after] = item.block;
+    item.sum = cents(count * toNumber(price));
+    item.currency = currencyOf(before + (after || ""));
+  }
+  for (const item of items) delete item.block;
   const total = new RegExp(String.raw`^\s*(?:всего|итого|к оплате|total|amount due)\s*:?\s*${MONEY}`, "im").exec(text);
   const fee = new RegExp(String.raw`(?:fee|комисси[а-я]*)[^\d\n]*${MONEY}`, "i").exec(text);
   const sample = total || blocks[0]?.slice(1);
+  // Оплачен: вверху «0,00 $» и пометка «Оплачено» или вся сумма в истории платежей.
+  const history = new RegExp(String.raw`(?:(\d\d[/.]\d\d[/.]\d{4})\s*)?(?:всего оплачено|total paid)\s*:?\s*${MONEY}`, "i").exec(text);
+  const nothingDue = /^\s*[€$]?\s*0[.,]00\s*(?:€|\$|eur|usd)?\s*$/im.test(text);
+  const settled = /^\s*(?:оплачено|paid)\s*$/im.test(text) || Boolean(history && total && toNumber(history[3]) >= toNumber(total[2]));
   return {
     items,
+    paid: nothingDue && settled,
+    paidOn: history?.[1] || "",
     fee: fee ? toNumber(fee[2]) : 0,
     total: total ? toNumber(total[2]) : cents(blocks.reduce((sum, block) => sum + block[1] * toNumber(block[3]), 0)),
     currency: (sample && currencyOf(sample[1] + (sample[3] || ""))) || items.find((item) => item.currency)?.currency || "",
