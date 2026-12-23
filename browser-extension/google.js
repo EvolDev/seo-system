@@ -4,6 +4,9 @@
  * спрашивает фоновую часть, ждёт ли какая-нибудь открытая карточка этот запрос
  * (`seo-gray-expects`). Обычные поиски человека не трогает.
  *
+ * Вкладку, открытую кнопкой карточки, закрывает фоновая часть, когда карточка взяла
+ * число. Капча бывает и прямо на этой странице — тогда числа не ждём.
+ *
  * Оценка — в `#result-stats`. Google прячет её за кнопкой «Tools»: числа нет —
  * скрипт нажимает «Tools» сам и ждёт строку до 6 секунд. «did not match any
  * documents» — ноль. Не нашлось — в карточку уходит count: null, и она просит
@@ -21,16 +24,29 @@
 
   chrome.runtime.sendMessage({ type: "seo-gray-expects", query: query }, function (reply) {
     if (chrome.runtime.lastError || !reply || !reply.kind) return;
+    if (document.getElementById("captcha-form")) {
+      chrome.runtime.sendMessage({ type: "qol-captcha" });
+      return;
+    }
+    read(reply.kind);
+  });
+
+  function read(kind) {
     readCount(function (count) {
       chrome.runtime.sendMessage({
         type: "seo-gray-reading",
         query: query,
         count: count,
-        urls: reply.kind === "gray" ? sampleUrls() : [],
+        urls: kind === "gray" ? sampleUrls() : [],
+      }, function (answer) {
+        // Вкладку закрыли вместе с числом — ответа не будет, это не ошибка.
+        if (!chrome.runtime.lastError) badge(count, Boolean(answer && answer.taken));
       });
-      badge(count);
+      if (count !== null || !document.hidden) return;
+      // Google мог не дорисовать страницу в фоне: человек открыл вкладку — читаем ещё раз.
+      document.addEventListener("visibilitychange", function () { read(kind); }, { once: true });
     });
-  });
+  }
 
   function statsText() {
     var stats = document.getElementById("result-stats");
@@ -102,15 +118,18 @@
     return urls;
   }
 
-  function badge(count) {
+  function badge(count, taken) {
+    var good = typeof count === "number" && taken;
     var box = document.createElement("div");
-    box.textContent = typeof count === "number"
+    box.textContent = good
       ? "SEO-система: " + count.toLocaleString("ru-RU") + " — в карточку площадки"
-      : "SEO-система: оценки «About N results» нет — впишите число в карточке руками";
+      : typeof count === "number"
+        ? "SEO-система: карточка площадки закрыта, число не записано"
+        : "SEO-система: оценки «About N results» нет — впишите число в карточке руками";
     box.setAttribute("style", [
       "position:fixed", "right:16px", "bottom:16px", "z-index:2147483647",
       "padding:10px 14px", "border-radius:8px", "font:14px/1.4 system-ui,sans-serif",
-      "color:#fff", "background:" + (typeof count === "number" ? "#17803a" : "#8a5a00"),
+      "color:#fff", "background:" + (good ? "#17803a" : "#8a5a00"),
       "box-shadow:0 4px 16px rgba(0,0,0,.25)",
     ].join(";"));
     document.body.appendChild(box);

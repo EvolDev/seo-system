@@ -1,29 +1,29 @@
-"""Расширение браузера целиком (E2-06): Google → фоновая часть → карточка площадки.
+"""«QoL плагин» и карточка площадки (E2-06, ADR-090): вкладки рядом, серость, капча.
 
-Chromium с загруженным `browser-extension/`; страницы www.google.com подменяет
+Chromium с загруженным `browser-extension/`; страницы Google и Ahrefs подменяет
 перехват запросов Playwright — настоящий Google встретил бы капчей. Подставная
 выдача повторяет то, что читает расширение: оценка в `#result-stats` (у серых
 появляется только после «Tools»), результаты — ссылки с `<h3>`.
 """
 
-import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
-from django.conf import settings
 from django.contrib.auth.models import User
-from django.test import Client
-from playwright.sync_api import BrowserContext, Playwright, Route, expect
+from playwright.sync_api import BrowserContext, Locator, Page, Playwright, Route, expect
 from pytest_django.live_server_helper import LiveServer
 
 from apps.sites.models import GrayScan, Product, Site, SiteList, SiteListItem, SiteMetric
 
+from .conftest import qol_browser, qol_worker
+
 pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True, serialized_rollback=True)]
 
-EXTENSION = Path(settings.BASE_DIR) / "browser-extension"
 PANEL = ".seo-panel"
+TOTAL = "Google: всего страниц"
+GRAY = "Google: серые темы"
 
 TOTAL_PAGE = """<html><body>
 <div id="result-stats">About 375 results<nobr> (0.21 seconds)</nobr></div>
@@ -51,6 +51,26 @@ document.getElementById("tools").addEventListener("click", function () {
 </body></html>"""
 
 
+class Google:
+    """Подставной Google: `captcha` — вместо выдачи уводит на страницу капчи."""
+
+    def __init__(self) -> None:
+        self.captcha = False
+
+    def __call__(self, route: Route) -> None:
+        url = route.request.url
+        if "/sorry/" in url:
+            back = parse_qs(urlsplit(url).query)["continue"][0]
+            body = f'<a id="human" href="{back.replace("&", "&amp;")}">Я не робот</a>'
+        elif self.captcha:
+            there = f"/sorry/index?continue={quote(url, safe='')}"
+            body = f"<script>location.replace('{there}')</script>"
+        else:
+            query = parse_qs(urlsplit(url).query)["q"][0]
+            body = TOTAL_PAGE if query == "site:youengage.me" else GRAY_PAGE
+        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body)
+
+
 @pytest.fixture
 def site() -> Site:
     Product.objects.get_or_create(name="Convertio", defaults={"domain": "convertio.co"})
@@ -61,75 +81,147 @@ def site() -> Site:
 
 
 @pytest.fixture
-def browser_with_extension(
-    playwright: Playwright, tmp_path: Path, live_server: LiveServer, admin_user: User
+def google() -> Google:
+    return Google()
+
+
+@pytest.fixture
+def context(
+    playwright: Playwright,
+    tmp_path: Path,
+    live_server: LiveServer,
+    admin_user: User,
+    google: Google,
 ) -> Iterator[BrowserContext]:
-    # Расширения работают только в постоянном профиле и в полном Chromium
-    # (channel="chromium" — новый режим без окна).
-    context = playwright.chromium.launch_persistent_context(
-        str(tmp_path / "profile"),
-        channel="chromium",
-        headless=True,
-        args=[f"--disable-extensions-except={EXTENSION}", f"--load-extension={EXTENSION}"],
-        # У пользователя образа нет домашней папки, а полному Chromium она нужна
-        # (обработчик сбоев пишет туда базу) — без неё браузер падает на запуске.
-        env={**os.environ, "HOME": str(tmp_path)},
-    )
-    client = Client()
-    client.force_login(admin_user)
-    session = client.cookies[settings.SESSION_COOKIE_NAME].value
-    context.add_cookies(
-        [{"name": settings.SESSION_COOKIE_NAME, "value": session, "url": live_server.url}]
-    )
-
-    def google(route: Route) -> None:
-        query = parse_qs(urlsplit(route.request.url).query)["q"][0]
-        body = TOTAL_PAGE if query == "site:youengage.me" else GRAY_PAGE
-        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body)
-
-    context.route("https://www.google.com/search*", google)
-    yield context
-    context.close()
+    with qol_browser(playwright, tmp_path, live_server, admin_user) as context:
+        context.route("https://www.google.com/**", google)
+        context.route(
+            "https://app.ahrefs.com/**",
+            lambda route: route.fulfill(content_type="text/html", body="<title>Ahrefs</title>"),
+        )
+        yield context
 
 
-def test_extension_fills_card_and_saves(
-    browser_with_extension: BrowserContext, live_server: LiveServer, site: Site
-) -> None:
-    context = browser_with_extension
+def _open_card(context: BrowserContext, live_server: LiveServer) -> tuple[Page, Locator]:
     page = context.new_page()
     page.goto(f"{live_server.url}/admin/sites/productsitelatest/")
     page.locator("#result_list a[data-panel]", has_text="youengage.me").click()
     panel = page.locator(PANEL)
     expect(panel.locator(".seo-panel-title")).to_have_text("youengage.me")
     page.wait_for_function("window.seoGrayReady === true")
-    section = panel.locator("[data-gray-scan]")
+    return page, panel
 
-    with context.expect_page() as opened:
-        section.locator("a.seo-btn", has_text="Google: всего страниц").click()
-    opened.value.wait_for_load_state()
-    expect(section.locator("input[name=total]")).to_have_value("375", timeout=10_000)
-    assert not GrayScan.objects.exists()
 
-    with context.expect_page() as opened:
-        section.locator("a.seo-btn", has_text="Google: серые темы").click()
-    google = opened.value
-    expect(google.locator("#result-stats")).to_have_text(
-        "About 12 results (0.30 seconds)", timeout=10_000
+def _in_front(context: BrowserContext, page: Page) -> bool:
+    """Эта вкладка — на экране. Спрашиваем браузер: в окне без экрана видимы все."""
+    title = qol_worker(context).evaluate(
+        "async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].title"
     )
-    expect(google.get_by_text("SEO-система: 12 — в карточку площадки")).to_be_visible()
+    return bool(title == page.title())
+
+
+def _until(page: Page, check: Callable[[], bool]) -> None:
+    """Ждём, пока вкладки откроются или закроются: `expect` для вкладок нет.
+
+    Пауза — через страницу: пока Python просто спит, Playwright о вкладках не узнаёт.
+    """
+    for _ in range(200):
+        if check():
+            return
+        page.wait_for_timeout(50)
+    pytest.fail("не дождались вкладок")
+
+
+def test_numbers_come_and_tabs_close(
+    context: BrowserContext, live_server: LiveServer, site: Site
+) -> None:
+    """Обе кнопки подряд: карточка всё время на экране, вкладки Google закрылись сами."""
+    page, panel = _open_card(context, live_server)
+    section = panel.locator("[data-gray-scan]")
+    tabs = len(context.pages)
+    for name in (TOTAL, GRAY):
+        with context.expect_page():
+            section.locator("a.seo-btn", has_text=name).click()
+        assert _in_front(context, page)
 
     expect(panel.locator(".seo-gray-latest")).to_contain_text("3,2 %", timeout=10_000)
+    _until(page, lambda: len(context.pages) == tabs)
+    assert _in_front(context, page)
     scan = GrayScan.objects.get(site=site)
     assert (scan.total_indexed, scan.gray_hits) == (375, 12)
     assert (scan.breakdown or {})["source"] == "extension"
     assert scan.sample_urls == ["https://youengage.me/casino-review", "https://youengage.me/cbd"]
 
 
+def test_tab_opened_by_hand_stays(
+    context: BrowserContext, live_server: LiveServer, site: Site
+) -> None:
+    """Запрос открыл человек, а не кнопка: число в карточке, вкладка остаётся."""
+    _, panel = _open_card(context, live_server)
+    section = panel.locator("[data-gray-scan]")
+    opened = context.new_page()
+    opened.goto(section.locator("a.seo-btn", has_text=TOTAL).get_attribute("href") or "")
+    expect(section.locator("input[name=total]")).to_have_value("375", timeout=10_000)
+    expect(opened.get_by_text("SEO-система: 375 — в карточку площадки")).to_be_visible()
+
+
+def test_captcha_is_passed_once_by_human(
+    context: BrowserContext, live_server: LiveServer, site: Site, google: Google
+) -> None:
+    """Капча на обеих вкладках → кнопка в карточке → прошёл одну → оба числа, замер сохранён."""
+    google.captcha = True
+    page, panel = _open_card(context, live_server)
+    section = panel.locator("[data-gray-scan]")
+    blocked = section.locator("[data-gray-blocked]")
+    expect(blocked).to_be_hidden()
+    tabs = len(context.pages)
+    for name in (TOTAL, GRAY):
+        with context.expect_page():
+            section.locator("a.seo-btn", has_text=name).click()
+    expect(blocked).to_contain_text("Google просит капчу", timeout=10_000)
+    assert _in_front(context, page)
+    _until(page, lambda: sum("/sorry/" in tab.url for tab in context.pages) == 2)
+
+    blocked.locator("button", has_text="Открыть и пройти").click()
+    _until(page, lambda: not _in_front(context, page))
+    assert len(context.pages) == tabs + 2
+    google.captcha = False
+    total = next(tab for tab in context.pages if "/sorry/" in tab.url and "casino" not in tab.url)
+    total.locator("#human").click()
+
+    expect(panel.locator(".seo-gray-latest")).to_contain_text("3,2 %", timeout=10_000)
+    expect(section.locator("[data-gray-blocked]")).to_be_hidden()
+    _until(page, lambda: len(context.pages) == tabs)
+    assert _in_front(context, page)
+    assert GrayScan.objects.filter(site=site).count() == 1
+
+
+def test_ahrefs_opens_beside_and_stays(
+    context: BrowserContext, live_server: LiveServer, site: Site
+) -> None:
+    page, panel = _open_card(context, live_server)
+    qol_worker(context).evaluate("chrome.tabs.create({ url: 'about:blank', active: false })")
+    for name in ("Overview", "Top pages"):
+        with context.expect_page() as opened:
+            panel.locator("#card-ahrefs a.seo-btn", has_text=name).click()
+        opened.value.wait_for_url("https://app.ahrefs.com/**")
+        assert _in_front(context, page)
+    # Обе — сразу за карточкой, в порядке нажатия (номера вкладок растут), посторонняя — дальше.
+    beside = qol_worker(context).evaluate(
+        """async () => {
+          const [card] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+          const row = await chrome.tabs.query({ windowId: card.windowId });
+          return row.slice(card.index + 1).map((tab) => [tab.id, tab.openerTabId === card.id]);
+        }"""
+    )
+    assert [own for _, own in beside] == [True, True, False]
+    assert beside[0][0] < beside[1][0]
+
+
 def test_ordinary_search_is_left_alone(
-    browser_with_extension: BrowserContext, live_server: LiveServer, site: Site
+    context: BrowserContext, live_server: LiveServer, site: Site
 ) -> None:
     """Поиск, которого не ждёт ни одна карточка, расширение не трогает: «Tools» не нажат."""
-    context = browser_with_extension
     google = context.new_page()
     google.goto("https://www.google.com/search?q=site%3Aother.com+%22casino%22&hl=en")
     google.wait_for_timeout(1500)

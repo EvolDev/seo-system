@@ -11,15 +11,18 @@ serialized_rollback=True)]`: живому серверу нужна база с 
 заводят миграции (настройки, продавец Collaborator).
 """
 
+import json
 import os
+import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import Client
-from playwright.sync_api import Page
+from playwright.sync_api import BrowserContext, Page, Playwright, Worker
 from pytest_django.live_server_helper import LiveServer
 
 
@@ -62,6 +65,68 @@ def admin_page(page: Page, live_server: LiveServer, admin_user: User) -> Iterato
     )
     yield page
     assert not errors, errors
+
+
+def qol_worker(context: BrowserContext) -> Worker:
+    """Фоновая часть «QoL плагина»: из неё видны все вкладки браузера."""
+    workers = context.service_workers
+    return workers[0] if workers else context.wait_for_event("serviceworker")
+
+
+@contextmanager
+def qol_browser(
+    playwright: Playwright, folder: Path, server: LiveServer, user: User, *, all_sites: bool = False
+) -> Iterator[BrowserContext]:
+    """Chromium с «QoL плагином» (browser-extension/), вошедший в админку.
+
+    Расширения работают только в постоянном профиле и в полном Chromium
+    (channel="chromium" — новый режим без окна). `all_sites` — доступ к сайтам со
+    статьями уже дан: окно браузера с этим вопросом из теста не нажать.
+    """
+    extension = folder / "qol-plugin"
+    shutil.copytree(Path(settings.BASE_DIR) / "browser-extension", extension)
+    if all_sites:
+        manifest = extension / "manifest.json"
+        data = json.loads(manifest.read_text("utf-8"))
+        data["host_permissions"] += data["optional_host_permissions"]
+        manifest.write_text(json.dumps(data), "utf-8")
+    context = playwright.chromium.launch_persistent_context(
+        str(folder / "profile"),
+        channel="chromium",
+        headless=True,
+        args=[
+            f"--disable-extensions-except={extension}",
+            f"--load-extension={extension}",
+            # Наружу — никогда: сайты подменяет тест, забытый адрес просто не откроется.
+            "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1",
+        ],
+        # У пользователя образа нет домашней папки, а полному Chromium она нужна
+        # (обработчик сбоев пишет туда базу) — без неё браузер падает на запуске.
+        env={**os.environ, "HOME": str(folder)},
+    )
+    client = Client()
+    client.force_login(user)
+    session = client.cookies[settings.SESSION_COOKIE_NAME].value
+    context.add_cookies(
+        [{"name": settings.SESSION_COOKIE_NAME, "value": session, "url": server.url}]
+    )
+    # Вкладку от расширения Playwright подхватывает не сразу и подменить её первый
+    # адрес не успевает: открываем пустую, адрес даём чуть позже.
+    qol_worker(context).evaluate(
+        """() => {
+          const create = chrome.tabs.create.bind(chrome.tabs);
+          chrome.tabs.create = async ({ url, ...rest }) => {
+            const tab = await create({ ...rest, url: "about:blank" });
+            await new Promise((done) => setTimeout(done, 300));
+            await chrome.tabs.update(tab.id, { url });
+            return tab;
+          };
+        }"""
+    )
+    try:
+        yield context
+    finally:
+        context.close()
 
 
 # --- Переход без перезагрузки -------------------------------------------------

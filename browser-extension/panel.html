@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>SEO-панель</title>
+<link rel="stylesheet" href="panel.css">
+<script src="xlsx.js" defer></script>
+<script src="tables.js" defer></script>
+<script src="article.js" defer></script>
+<script src="invoice.js" defer></script>
+<script src="placed.js" defer></script>
+<script src="orders.js" defer></script>
+<script src="compare.js" defer></script>
+<script src="panel.js" defer></script>
+</head>
+<body>
+<header>
+  <h1 id="title">…</h1>
+  <span id="hint"></span>
+  <label id="auto" title="Автосбор: сама читать открытые таблицы, счёт и статьи. Выключен — только по кнопке"><input type="checkbox" role="switch" aria-label="Автосбор данных"><span>Авто</span></label>
+  <button type="button" id="pin" class="icon" hidden></button>
+  <button type="button" id="read" class="icon" title="Прочитать таблицу заново" aria-label="Прочитать таблицу заново" hidden></button>
+</header>
+<nav id="pins" aria-label="Рабочая зона" hidden></nav>
+<p id="note" class="no" role="alert" hidden></p>
+<main id="result" role="status"></main>
+<details id="tabs"><summary></summary><div></div></details>
+</body>
+</html>

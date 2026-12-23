@@ -207,8 +207,8 @@ docs/prototypes/site-card.html). Одна и та же разметка — в �
   <section class="seo-card-sec{% if 'ahrefs' in closed %} seo-closed{% endif %}" id="card-ahrefs" data-section="ahrefs">
     <div class="seo-card-sec-h">
       <h3><button type="button" class="seo-card-toggle" aria-expanded="{% if 'ahrefs' in closed %}false{% else %}true{% endif %}" aria-controls="card-ahrefs-body"><span class="seo-card-chev" aria-hidden="true"></span><span class="seo-card-sec-name">Ahrefs</span><span class="seo-card-sec-summary">Overview · Top pages</span></button></h3>
-      <a class="seo-btn seo-btn-small" href="{{ ahrefs.overview }}" target="_blank" rel="noopener noreferrer" title="Обзор {{ site.domain }} в Ahrefs, новая вкладка">Overview ↗</a>
-      <a class="seo-btn seo-btn-small" href="{{ ahrefs.top_pages }}" target="_blank" rel="noopener noreferrer" title="Топ-страницы {{ site.domain }} в Ahrefs, новая вкладка">Top pages ↗</a>
+      <a class="seo-btn seo-btn-small" href="{{ ahrefs.overview }}" target="_blank" rel="noopener noreferrer" data-open-behind title="Обзор {{ site.domain }} в Ahrefs, новая вкладка">Overview ↗</a>
+      <a class="seo-btn seo-btn-small" href="{{ ahrefs.top_pages }}" target="_blank" rel="noopener noreferrer" data-open-behind title="Топ-страницы {{ site.domain }} в Ahrefs, новая вкладка">Top pages ↗</a>
     </div>
     <div class="seo-card-sec-body" id="card-ahrefs-body">
       <p class="seo-card-hint">Отчёты по всем странам, включая поддомены.</p>

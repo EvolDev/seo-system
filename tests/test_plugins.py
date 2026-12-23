@@ -1,4 +1,4 @@
-"""«Работа → Плагины» (ADR-084): расширение серости скачивается с сайта.
+"""«Работа → Плагины» (ADR-084): «QoL плагин» (ADR-090) скачивается с сайта.
 
 Архив собирается из `browser-extension/` при скачивании: одна папка внутри, в
 manifest — адрес, с которого скачали. Страница — для всех, кто видит площадки.
@@ -6,6 +6,7 @@ manifest — адрес, с которого скачали. Страница �
 
 import io
 import json
+import re
 import zipfile
 from typing import Any
 
@@ -20,13 +21,34 @@ from apps.sites import plugins
 pytestmark = pytest.mark.django_db
 
 PAGE = reverse("admin:plugins")
-DOWNLOAD = reverse("admin:plugin_download", args=["gray"])
-FILES = {"background.js", "count.js", "google.js", "manifest.json", "relay.js"}
+DOWNLOAD = reverse("admin:plugin_download", args=["qol"])
+FILES = {
+    "background.js",
+    "captcha.js",
+    "count.js",
+    "google.js",
+    "manifest.json",
+    "relay.js",
+    "panel.html",
+    "panel.css",
+    "panel.js",
+    "xlsx.js",
+    "tables.js",
+    "article.js",
+    "invoice.js",
+    "placed.js",
+    "orders.js",
+    "compare.js",
+    "icons/16.png",
+    "icons/32.png",
+    "icons/48.png",
+    "icons/128.png",
+}
 
 
 def _manifest(content: bytes) -> dict[str, Any]:
     with zipfile.ZipFile(io.BytesIO(content)) as bundle:
-        result: dict[str, Any] = json.loads(bundle.read("seo-gray-extension/manifest.json"))
+        result: dict[str, Any] = json.loads(bundle.read("qol-plugin/manifest.json"))
         return result
 
 
@@ -37,27 +59,36 @@ def _relay_matches(manifest: dict[str, Any]) -> list[str]:
 
 class TestArchive:
     def test_one_folder_with_extension(self) -> None:
-        content = plugins.archive(plugins.GRAY, "https://seo.example/*")
+        content = plugins.archive(plugins.QOL, "https://seo.example/*")
         with zipfile.ZipFile(io.BytesIO(content)) as bundle:
             names = bundle.namelist()
             assert bundle.testzip() is None
-        assert {name.split("/", 1)[0] for name in names} == {"seo-gray-extension"}
+        assert {name.split("/", 1)[0] for name in names} == {"qol-plugin"}
         assert {name.split("/", 1)[1] for name in names} == FILES
         manifest = _manifest(content)
-        assert manifest["version"] == plugins.GRAY.version
+        assert manifest["version"] == plugins.QOL.version
         assert manifest["manifest_version"] == 3
         assert "https://seo.example/*" in _relay_matches(manifest)
+        # Панель читает систему по тому же адресу, что и скрипт её страниц.
+        assert "https://seo.example/*" in manifest["host_permissions"]
         # Google — как в папке: адрес системы дописывается только скрипту её страниц.
         google = next(s for s in manifest["content_scripts"] if "google.js" in s["js"])
         assert google["matches"] == ["https://www.google.com/search*"]
+        # Постоянный номер расширения: переложили папку — закреплённое и отметки на месте.
+        assert manifest["key"]
+
+    def test_panel_scripts_are_in_archive(self) -> None:
+        html = (plugins.QOL.folder / "panel.html").read_text("utf-8")
+        scripts = set(re.findall(r'<script src="([^"]+)"', html))
+        assert scripts and scripts <= FILES
 
     def test_same_code_same_bytes(self) -> None:
         # Дата файлов в архиве фиксирована: повторное скачивание — тот же архив.
-        first = plugins.archive(plugins.GRAY, "https://seo.example/*")
-        assert plugins.archive(plugins.GRAY, "https://seo.example/*") == first
+        first = plugins.archive(plugins.QOL, "https://seo.example/*")
+        assert plugins.archive(plugins.QOL, "https://seo.example/*") == first
 
     def test_known_address_not_repeated(self) -> None:
-        manifest = plugins.GRAY.manifest()
+        manifest = plugins.QOL.manifest()
         known = _relay_matches(manifest)[0]
         assert _relay_matches(plugins.with_site(manifest, known)) == _relay_matches(manifest)
         # Исходный manifest не тронут.
@@ -80,9 +111,9 @@ class TestArchive:
 
     def test_relay_reports_version_to_page(self) -> None:
         # Версию в атрибуте <html> читает страница «Плагины» (seo/plugins.js).
-        relay = (plugins.GRAY.folder / "relay.js").read_text("utf-8")
-        assert "dataset.seoExtension = chrome.runtime.getManifest().version" in relay
-        assert plugins.GRAY.version == "1.2.0"
+        relay = (plugins.QOL.folder / "relay.js").read_text("utf-8")
+        assert "dataset.qolPlugin = chrome.runtime.getManifest().version" in relay
+        assert plugins.QOL.version == "1.0.0"
 
 
 class TestScreen:
@@ -90,9 +121,9 @@ class TestScreen:
         response = admin_client.get(PAGE)
         assert response.status_code == 200
         html = response.content.decode()
-        assert "Серость из Google" in html
+        assert "QoL плагин" in html
         assert f'href="{DOWNLOAD}"' in html
-        assert f"Скачать .zip · {plugins.GRAY.version}" in html
+        assert f"Скачать .zip · {plugins.QOL.version}" in html
         assert "opera://extensions" in html and "Загрузить распакованное расширение" in html
         assert "Как обновить" in html
 
@@ -106,7 +137,7 @@ class TestScreen:
         assert response.status_code == 200
         assert response["Content-Type"] == "application/zip"
         assert response["Content-Disposition"] == (
-            f'attachment; filename="seo-gray-extension-{plugins.GRAY.version}.zip"'
+            f'attachment; filename="qol-plugin-{plugins.QOL.version}.zip"'
         )
         assert "no-store" in response["Cache-Control"]
         assert "http://seo.example/*" in _relay_matches(_manifest(response.content))

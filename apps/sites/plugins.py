@@ -1,9 +1,10 @@
 """«Работа → Плагины» (ADR-084): расширения браузера, которые ставят с сайта.
 
-Сейчас расширение одно — серость из Google (`browser-extension/`, ADR-054). Архив
-собирается при скачивании из папки в образе, поэтому версия на сайте всегда та, что
-в коде. В manifest архива дописывается адрес, с которого его скачали: переехала
-система на другой адрес — достаточно скачать архив заново, а не править manifest.
+Расширение одно — «QoL плагин» (`browser-extension/`, ADR-090): сверки по линкбилдингу
+в панели справа, серость из Google и вкладки рядом с карточкой. Архив собирается при
+скачивании из папки в образе, поэтому версия на сайте всегда та, что в коде. В manifest
+архива дописывается адрес, с которого его скачали: переехала система на другой адрес —
+достаточно скачать архив заново, а не править manifest.
 
 Магазин Chrome не используется: Chrome и Edge ставят расширение не из магазина
 только распакованной папкой в режиме разработчика. Поэтому архив — с одной папкой
@@ -48,13 +49,13 @@ class Plugin:
         return f"{self.archive_folder}-{self.version}.zip"
 
 
-GRAY = Plugin(
-    code="gray",
-    name="Серость из Google",
+QOL = Plugin(
+    code="qol",
+    name="QoL плагин",
     folder=Path(settings.BASE_DIR) / "browser-extension",
-    archive_folder="seo-gray-extension",
+    archive_folder="qol-plugin",
 )
-PLUGINS: dict[str, Plugin] = {plugin.code: plugin for plugin in (GRAY,)}
+PLUGINS: dict[str, Plugin] = {plugin.code: plugin for plugin in (QOL,)}
 
 
 def site_pattern(scheme: str, host: str) -> str:
@@ -70,11 +71,13 @@ def site_pattern(scheme: str, host: str) -> str:
 
 
 def with_site(manifest: dict[str, Any], pattern: str) -> dict[str, Any]:
-    """Manifest, в котором скрипт страниц системы работает и на этом адресе."""
+    """Manifest, в котором этот адрес — тоже система: и её скрипту, и панели."""
     result = json.loads(json.dumps(manifest))
     for script in result.get("content_scripts", []):
         if RELAY in script.get("js", []) and pattern not in script["matches"]:
             script["matches"].append(pattern)
+    if pattern not in result["host_permissions"]:
+        result["host_permissions"].append(pattern)
     return dict(result)
 
 

@@ -2,9 +2,10 @@
 {% comment %}
 Серость в Google — раздел карточки площадки (E2-06, ADR-054; раскладка — E9-13).
 Кнопки в заголовке раздела открывают Google в новой вкладке; «About N results» в
-поля подставляет расширение браузера (browser-extension/) по запросам из
-data-total-query и data-gray-query, или человек вписывает руками. Доля и зона
-пересчитываются при вводе (seo/gray-scan.js), запись — формой карточки
+поля подставляет QoL плагин (browser-extension/) по запросам из data-total-query и
+data-gray-query, или человек вписывает руками. С плагином вкладка открывается рядом
+и закрывается сама (ADR-090); капча или тишина — строка data-gray-blocked с кнопкой.
+Доля и зона пересчитываются при вводе (seo/gray-scan.js), запись — формой карточки
 (data-card-form). Контекст — gray из _gray_context (apps/sites/admin.py),
 closed — свёрнутые разделы пользователя.
 
@@ -21,6 +22,7 @@ closed — свёрнутые разделы пользователя.
       {% if gray.gray_url %}<a class="seo-btn seo-btn-small" href="{{ gray.gray_url }}" target="_blank" rel="noopener" title="{{ gray.gray_query }}" data-gray-open>Google: серые темы ↗</a>{% endif %}
     </span>
   </div>
+  <div class="seo-warnline seo-gray-blocked" data-gray-blocked role="status" hidden></div>
   <div class="seo-card-sec-body" id="card-gray-body">
     <div class="seo-gray-set">
       <form method="post" action="{{ gray.language_url }}" data-card-form data-lock-free class="seo-gray-pick">{% csrf_token %}
@@ -85,7 +87,7 @@ closed — свёрнутые разделы пользователя.
       <output class="seo-gray-result" data-gray-result></output>
       <button type="submit" class="seo-btn seo-btn-primary seo-btn-small">Сохранить замер</button>
       {% if gray.form.errors %}<div class="seo-gray-errors">{% for errors in gray.form.errors.values %}{% for error in errors %}<div class="seo-warnline">{{ error }}</div>{% endfor %}{% endfor %}</div>{% endif %}
-      <div class="seo-sub seo-gray-hint" data-gray-hint>«About N results» со страниц Google подставляет расширение браузера; без него впишите числа руками.</div>
+      <div class="seo-sub seo-gray-hint" data-gray-hint>«About N results» со страниц Google подставляет QoL плагин; без него впишите числа руками.</div>
     </form>
     {% endif %}
     {% if gray.history %}

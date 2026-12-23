@@ -17,6 +17,9 @@
 .seo-gray-result { min-width: 6em; font-variant-numeric: tabular-nums; }
 .seo-gray-errors, .seo-gray-hint { flex-basis: 100%; }
 .seo-gray-hint.seo-gray-hint-warn { color: var(--seo-mark); }
+/* Капча или Google молчит: видна и у свёрнутого раздела. */
+.seo-gray-blocked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.seo-gray-blocked[hidden] { display: none; }
 
 .seo-gray-latest { margin: 4px 0; }
 .seo-gray-zone { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
