@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="panel.css">
 <script src="xlsx.js" defer></script>
 <script src="tables.js" defer></script>
+<script src="settings.js" defer></script>
 <script src="article.js" defer></script>
 <script src="invoice.js" defer></script>
 <script src="placed.js" defer></script>
@@ -20,8 +21,10 @@
   <label id="auto" title="Автосбор: сама читать открытые таблицы, счёт и статьи. Выключен — только по кнопке"><input type="checkbox" role="switch" aria-label="Автосбор данных"><span>Авто</span></label>
   <button type="button" id="pin" class="icon" hidden></button>
   <button type="button" id="read" class="icon" title="Прочитать таблицу заново" aria-label="Прочитать таблицу заново" hidden></button>
+  <button type="button" id="settings" class="icon" title="Настройки: какие таблицы читать" aria-label="Настройки"></button>
 </header>
 <nav id="pins" aria-label="Рабочая зона" hidden></nav>
+<section id="needs" aria-label="Чего не хватает" hidden></section>
 <p id="note" class="no" role="alert" hidden></p>
 <main id="result" role="status"></main>
 <details id="tabs"><summary></summary><div></div></details>

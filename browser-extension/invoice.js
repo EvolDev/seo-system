@@ -75,10 +75,14 @@ function matchItems(items, vendors, book) {
   const main = [...votes].sort((x, y) => y[1] - x[1])[0]?.[0];
   return items.map((item) => {
     const same = rows.filter((row) => row.site === item.site && (!main || row.table === main));
-    const own = book.filter((row) => row.site === item.site && !/отказ/i.test(row.status));
+    const row = byUrl(item) || same.find((one) => one.status.toLowerCase() !== "paid") || same[0];
+    // Одна площадка бывает у двух продуктов: чья это статья, видно по ссылке в строке продавца.
+    const product = productOf(row?.links[0]?.url);
+    const own = book.filter((one) => one.site === item.site && !/отказ/i.test(one.status) && (!product || one.product === product));
     return {
       item,
-      row: byUrl(item) || same.find((row) => row.status.toLowerCase() !== "paid") || same[0],
+      row,
+      product,
       entry: book.find((row) => row.live && keyOf(row.live) === item.key) || own.filter((row) => !row.live).pop(),
     };
   });

@@ -52,7 +52,8 @@ async function readXlsx(buffer) {
   const targets = relations(await open("xl/_rels/workbook.xml.rels"));
   const result = [];
   for (const sheet of tags(await open("xl/workbook.xml"), "sheet")) {
-    const path = targets.get(relationId(sheet));
+    // Google пишет путь от папки xl, другие программы — от корня архива.
+    const path = targets.get(relationId(sheet)).replace(/^\/xl\//, "");
     const doc = await open("xl/" + path);
     const parts = path.split("/");
     const file = parts.pop();

@@ -1,6 +1,6 @@
-/* Пробная боковая панель (E11-05): узнаёт открытую страницу и показывает то, что к ней
- * относится. Собранное из вкладок — таблицы продавцов, «Линкбилдинг», проверенные статьи —
- * копится в браузере, и на странице счёта PayPal строки счёта сверяются с ним.
+/* Боковая панель (E11-05): узнаёт открытую страницу и показывает то, что к ней относится.
+ * Собранное — таблицы из настроек (settings.js), проверенные статьи — копится в браузере,
+ * и на странице счёта PayPal строки счёта сверяются с ним.
  *
  * Сетку Google рисует картинкой, из страницы её не прочитать. Поэтому таблица
  * скачивается как XLSX — тем же адресом, что «Файл → Скачать», — и разбирается
@@ -33,6 +33,9 @@ const ICONS = {
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   system: "M4 5h16v14H4zM4 10h16M10 10v9",
   refresh: "M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6",
+  plus: "M12 5v14M5 12h14",
+  close: "M6 6l12 12M18 6 6 18",
+  settings: "M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.8l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.8v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -40,7 +43,7 @@ const $ = (id) => document.getElementById(id);
 const titleOf = (tab) => (tab.title || "Без названия").replace(/ [-–] Google (Sheets|Таблицы)$/, "");
 
 let current = null;
-// Накопитель, переживает закрытие панели. Таблицы: адрес → { title, sheets, book, at }
+// Накопитель, переживает закрытие панели. Таблицы: адрес → { title, at, sheets, books, list }
 // или { error }; статьи: ключ адреса → итог проверки.
 const read = new Map();
 const articles = new Map();
@@ -130,7 +133,13 @@ function kindOf(url) {
   return found ? found[0] : null;
 }
 
+// Номер последнего взгляда: пока спрашиваем систему, человек мог уйти на другую вкладку.
+let looks = 0;
+// Пока сохранённое не поднято, рисовать нечего: настройки показались бы пустыми.
+let ready = false;
 async function refresh() {
+  if (!ready) return;
+  const look = (looks += 1);
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   // У вкладки, которая только открывается, адреса ещё нет — появится со следующим событием.
   // «/api/» — скачанные файлы Collaborator, а не страницы.
@@ -138,12 +147,13 @@ async function refresh() {
     (item) => kindOf(item.url) && !item.url.includes("/api/")
   );
   if (!tab) return;
-  // Таблицу могли прочитать раньше, чем у вкладки появилось название.
-  for (const item of tabs) {
-    const result = read.get(exportUrl(item.url));
-    if (result && item.title && !item.title.startsWith("docs.google.com")) result.title = titleOf(item);
+  if (kindOf(tab.url) === "system") {
+    await learnSeo(tab);
+    if (look !== looks) return;
   }
+  noticeTables(tabs);
   show(tab);
+  drawNeeds();
   drawPins(tab, await chrome.tabs.query({}));
   const [summary, box] = $("tabs").children;
   summary.textContent = "Рабочие вкладки";
@@ -167,6 +177,27 @@ async function refresh() {
   const rest = tabs.filter((item) => !pins.some((pin) => pin.key === pinKey(item.url)));
   group("В этом окне", rest.filter((item) => item.windowId === tab.windowId));
   group("В других окнах", rest.filter((item) => item.windowId !== tab.windowId));
+}
+
+/* Какие таблицы открыты и открыта ли система: для настроек и строки «чего не хватает». */
+function noticeTables(tabs) {
+  const system = tabs.filter((tab) => kindOf(tab.url) === "system");
+  seoState = !system.length ? "" : system.every((tab) => /\/(login|otp)\//.test(tab.url)) ? "login" : "yes";
+  const found = new Map();
+  for (const page of [...tabs, ...pins]) {
+    const table = tableOf(page.url);
+    if (!table || [...found.keys()].some((known) => idOf(known) === idOf(table))) continue;
+    const title = titleOf(page);
+    found.set(table, title);
+    // Таблицу могли прочитать раньше, чем у вкладки появилось название.
+    if (!page.title || page.title.startsWith("docs.google.com")) continue;
+    if (read.has(table)) read.get(table).title = title;
+    for (const entry of entries()) if (entry.table === table) entry.title = title;
+  }
+  const before = JSON.stringify(openTables);
+  openTables = [...found].map(([table, title]) => ({ table, title }));
+  // Список в настройках меняем, только если он правда другой: иначе закрылся бы выбор.
+  if (settingsOpen && current && before !== JSON.stringify(openTables)) draw();
 }
 
 /* ---------- Рабочая зона ---------- */
@@ -194,7 +225,7 @@ function drawPins(active, tabs) {
     button.onclick = () => openPin(pin);
   }
   const pinned = Boolean(active.url) && pins.some((pin) => pin.key === pinKey(active.url));
-  $("pin").hidden = !/^https?:/.test(active.url || "");
+  $("pin").hidden = settingsOpen || !/^https?:/.test(active.url || "");
   $("pin").title = pinned ? "Убрать страницу из рабочей зоны" : "Закрепить страницу в рабочей зоне";
   $("pin").setAttribute("aria-label", $("pin").title);
   $("pin").classList.toggle("on", pinned);
@@ -242,7 +273,7 @@ async function goToRow(number, sheet, tabId = current.id, letter = "A") {
 /* Со страницы счёта — к строке в таблице: на её вкладку, а если закрыта — открыть. */
 async function openRow(row) {
   const tabs = await chrome.tabs.query({ url: "https://docs.google.com/spreadsheets/*" });
-  const tab = tabs.find((item) => exportUrl(item.url) === row.table);
+  const tab = tabs.find((item) => tableOf(item.url) === row.table);
   if (!tab) return void chrome.tabs.create({ url: row.table.replace("/export?format=xlsx", "/edit") });
   await switchTo(tab);
   await goToRow(row.number, row.sheet, tab.id, row.letter);
@@ -292,38 +323,41 @@ function show(tab) {
   const one = known === "system" ? placementOf(tab.url) : "";
   const key = one || (articleKeys().has(own) ? own : here ? keyOf(asked) : own);
   const kind = (one ? "one" : known === "system" && isPlacements(tab.url) ? "placed" : known) || (key && (here || articleKeys().has(key)) ? "article" : null);
-  const table = kind === "sheet" ? exportUrl(tab.url) : null;
+  const table = kind === "sheet" ? tableOf(tab.url) : null;
   const changed = !current || current.stale || current.id !== tab.id || current.table !== table || current.kind !== kind || current.key !== key;
   current = { id: tab.id, url: tab.url, kind, table, key };
-  $("title").textContent = kind === "one" ? forms.get(one)?.site || "Размещение" : kind === "placed" ? "Размещения" : kind === "invoice" ? "Счёт PayPal" : kind === "article" ? siteOf(`https://${key}`) : kind ? titleOf(tab) : "Другая страница";
+  $("title").textContent = settingsOpen ? "Настройки" : kind === "one" ? forms.get(one)?.site || "Размещение" : kind === "placed" ? "Размещения" : kind === "invoice" ? "Счёт PayPal" : kind === "article" ? siteOf(`https://${key}`) : kind ? titleOf(tab) : "Другая страница";
   $("title").title = $("title").textContent;
   if (changed) draw();
   if (!auto) return;
-  if (table && !fresh.has(table) && !reading.has(table)) readTable(table, titleOf(tab));
+  // Сами читаем только то, что указано в настройках.
+  if (table && entryOf(table) && !fresh.has(table) && !reading.has(table)) readTable(table);
   if (changed && kind === "invoice") checkInvoice(tab.id, false);
   // Систему сами спрашиваем не чаще раза в час: каждый раз она собирает весь список.
   if (changed && kind === "one") readPlaced(tab.id, false, key);
-  if (changed && kind === "placed" && !(placed && Date.now() - placed.at < HOUR)) readPlaced(tab.id);
+  if (changed && kind === "placed" && !(placed?.product === workingProduct() && Date.now() - placed.at < HOUR)) readPlaced(tab.id);
   if (kind === "article" && tab.status === "complete") readOpenArticle(tab);
 }
 
-async function readTable(table, title) {
+async function download(table) {
+  const response = await fetch(table, { credentials: "include" });
+  const type = response.headers.get("content-type") || "";
+  if (!response.ok || type.includes("text/html")) {
+    throw new Error(`Google не отдал таблицу (ответ ${response.status}). Проверь, под тем ли аккаунтом она открыта`);
+  }
+  return readXlsx(await response.arrayBuffer());
+}
+
+async function readTable(table) {
   reading.add(table);
   fresh.add(table);
   draw();
   try {
-    const response = await fetch(table, { credentials: "include" });
-    const type = response.headers.get("content-type") || "";
-    if (!response.ok || type.includes("text/html")) {
-      throw new Error(`Google не отдал таблицу (ответ ${response.status}). Проверь, под тем ли аккаунтом она открыта`);
-    }
-    const sheets = await readXlsx(await response.arrayBuffer());
-    const book = sheets.map(linkbuilding).find(Boolean);
-    const result = { title, at: Date.now(), sheets: sheets.map(placements).filter(Boolean), book: book?.rows || null, head: book?.head };
-    read.set(table, result);
-    if (result.sheets.length || result.book) await chrome.storage.local.set({ [`table:${table}`]: result });
+    const sheets = await download(table);
+    raw = { table, sheets };
+    await keep(table, sheets);
   } catch (error) {
-    read.set(table, { title, error: error.message });
+    read.set(table, { title: titleAt(table), error: error.message });
   }
   reading.delete(table);
   // Пока читали, человек мог уйти на другую страницу: рисуем то, что открыто сейчас.
@@ -343,9 +377,8 @@ async function inTurn(list, limit, job) {
 /* Чужие страницы панель сама не читает — только статьи из таблиц, счёта и системы. */
 function articleKeys() {
   const keys = new Set();
-  for (const { sheets = [], book } of read.values()) {
-    for (const row of [...sheets.flatMap((sheet) => sheet.rows), ...(book || [])]) if (row.live) keys.add(keyOf(row.live));
-  }
+  const { vendors, rows } = collected();
+  for (const row of [...vendors.flatMap(({ sheets }) => sheets.flatMap((sheet) => sheet.rows)), ...rows]) if (row.live) keys.add(keyOf(row.live));
   for (const { items } of invoices.values()) for (const item of items) keys.add(item.key);
   for (const list of [asPages, orders.keys(), placedKeys().keys()]) for (const key of list) keys.add(key);
   keys.delete("");
@@ -420,8 +453,8 @@ function drawArticle(box) {
 
 /* Итог и строки проверки. tabId — вкладка статьи: щелчок по строке покажет ссылку на ней. */
 function drawReport(box, key, article, tabId) {
-  const { vendors, book } = collected();
-  const [match] = matchItems([{ key, site: siteOf(`https://${key}`) }], vendors, book ? book.book : []);
+  const { vendors, rows } = collected();
+  const [match] = matchItems([{ key, site: siteOf(`https://${key}`) }], vendors, rows);
   match.order = orderOf(key);
   const report = linkReport(match, article);
   const worst = ["no", "ask"].find((level) => report.some((line) => line.level === level));
@@ -447,11 +480,6 @@ function drawReport(box, key, article, tabId) {
 }
 
 /* ---------- Счёт ---------- */
-
-function collected() {
-  const tables = [...read].map(([table, result]) => ({ table, ...result }));
-  return { tables, vendors: tables.filter((result) => result.sheets?.length), book: tables.find((result) => result.book) };
-}
 
 async function checkInvoice(tabId, again) {
   await openInvoice(tabId);
@@ -486,21 +514,16 @@ async function openInvoice(tabId) {
   draw();
 }
 
-/* Прочитать все таблицы: открытые во вкладках и закреплённые. Посторонние второй раз не трогаем. */
+/* Прочитать таблицы из настроек. Открывать их вкладки для этого не нужно. */
 async function collect(again) {
-  const tabs = await chrome.tabs.query({ url: "https://docs.google.com/spreadsheets/*" });
-  // Закреплённую таблицу читаем, даже если её вкладка закрыта.
-  const pages = [...pins, ...tabs.map((tab) => ({ url: tab.url, title: titleOf(tab) }))];
-  const tables = new Map(pages.map((page) => [exportUrl(page.url), page.title]).filter(([table]) => table));
-  const useful = (table) => read.get(table)?.error || read.get(table)?.sheets?.length || read.get(table)?.book;
-  const todo = [...tables].filter(([table]) => !reading.has(table) && (!fresh.has(table) || (again && useful(table))));
-  await inTurn(todo, 3, ([table, title]) => readTable(table, title));
+  const tables = new Set(entries().map(({ table }) => table));
+  await inTurn([...tables].filter((table) => !reading.has(table) && (again || !fresh.has(table))), 3, readTable);
 }
 
 function drawInvoice(box) {
   const invoice = invoices.get(current.id);
   if (!invoice && !auto && !opening.has(current.id)) {
-    return void addStart(box, "Проверить счёт", "Прочитаю открытые и закреплённые таблицы и посмотрю ссылки в статьях из счёта. Кнопок PayPal не касаюсь.", ANY_SITE);
+    return void addStart(box, "Проверить счёт", "Прочитаю таблицы из настроек и посмотрю ссылки в статьях из счёта. Кнопок PayPal не касаюсь.", ANY_SITE);
   }
   if (!invoice) return void add(box, "p", "Читаю счёт…", "muted");
   if (!invoice.items.length) return void add(box, "p", "Статей в счёте не вижу. Открой сам счёт и нажми ↻", "muted");
@@ -514,27 +537,28 @@ function drawInvoice(box) {
 
   addLinks(box, items.filter((item) => !off.has(item.key)).map((item) => item.url));
 
-  const { tables, vendors, book } = collected();
-  const matches = matchItems(items, vendors, book ? book.book : []);
+  const { vendors, books, rows } = collected();
+  const matches = matchItems(items, vendors, rows);
   const used = new Set(matches.map((match) => match.row?.table).filter(Boolean));
-  const sources = [...vendors.filter((result) => used.has(result.table)), ...(book ? [book] : [])];
-  const from = sources.map((result) => `${result.title} (${timeOf(result.at)})`).join(", ");
-  if (reading.size) add(box, "p", "Собираю данные из открытых таблиц…", "muted");
+  // Продукт статьи неизвестен или его «Линкбилдинг» не указан — молчим о нём, а не пугаем.
+  const bookOfItem = (match) => books.some((book) => !match.product || book.product === match.product);
+  const sources = [...vendors.filter((result) => used.has(result.table)), ...books.filter((book) => matches.some((match) => match.product === book.product || match.entry?.product === book.product))];
+  const from = [...new Map(sources.map((result) => [result.table, `${result.title} (${timeOf(result.at)})`])).values()].join(", ");
+  if (reading.size) add(box, "p", "Собираю данные из таблиц…", "muted");
   else {
     if (from) add(box, "p", `Сверено с: ${from}`, "muted");
-    if (!used.size) add(box, "p", "Открой во вкладке таблицу этого продавца и нажми ↻", "no");
-    if (!book) add(box, "p", "Открой во вкладке «Линкбилдинг» и нажми ↻", "no");
+    if (settings.vendors.length && !used.size) {
+      add(box, "p", "Ни в одной указанной таблице продавца этих статей нет. Открой нужную и добавь её", "no");
+      for (const other of openTables.filter(({ table }) => !entryOf(table))) drawOther(box, other);
+    }
   }
-  // Непрочитанная посторонняя таблица не мешает: говорим о ней, только если чего-то не хватает.
-  const lacking = !used.size || !book;
-  for (const result of tables.filter((item) => lacking && item.error)) add(box, "p", `${result.title}: ${result.error}`, "no");
 
   const groups = { bad: [], wait: [], good: [] };
   for (const match of matches) {
     const { key } = match.item;
     const article = checking.has(key) ? null : articles.get(key);
     const repeated = items.filter((item) => item.key === key).length > 1;
-    const problems = checkItem(match, { currency, hasBook: Boolean(book), hasRows: used.size > 0, article, repeated });
+    const problems = checkItem(match, { currency, hasBook: bookOfItem(match), hasRows: used.size > 0, article, repeated });
     const fine = article && !problems.length ? linkReport(match, article).filter((line) => line.level === "yes" && line.index !== undefined) : [];
     groups[problems.length ? "bad" : article && used.size ? "good" : "wait"].push({ ...match, problems, fine });
   }
@@ -660,17 +684,21 @@ function byStatus(rows) {
 function draw() {
   if (!current) return;
   const { kind, table } = current;
+  drawNeeds();
+  $("settings").classList.toggle("on", settingsOpen);
+  $("tabs").hidden = settingsOpen;
   const box = $("result");
   const result = read.get(table);
   const busy = kind === "invoice" ? reading.size + checking.size > 0 : kind === "placed" || kind === "one" ? placing : reading.has(table);
   box.replaceChildren();
   $("hint").textContent = "";
   $("note").hidden = true;
-  $("read").hidden = !table && !["invoice", "article", "placed", "one"].includes(kind);
+  $("read").hidden = settingsOpen || !table && !["invoice", "article", "placed", "one"].includes(kind);
   $("read").title = { invoice: "Собрать данные и проверить ссылки заново", placed: "Забрать размещения и «Линкбилдинг» заново", one: "Сверить это размещение заново", article: "Проверить статью заново" }[kind] || "Прочитать таблицу заново";
   $("read").setAttribute("aria-label", $("read").title);
   $("read").classList.toggle("busy", busy);
   $("read").disabled = busy;
+  if (settingsOpen) return drawSettings(box);
   if (kind === "invoice") return drawInvoice(box);
   if (kind === "article") return drawArticle(box);
   if (kind === "placed" || kind === "one") return drawPlaced(box);
@@ -678,14 +706,24 @@ function draw() {
     addStart(box, "Проверить статью", "Найду на этой странице наши ссылки, посмотрю nofollow, а заказанный анкор возьму из системы.", ANY_SITE);
   }
   if (!table) return void add(box, "p", "Открой таблицу продавца, счёт PayPal или «Размещения» в системе.", "muted");
+  if (!entryOf(table)) return drawNew(box, table, busy);
   if (!result && !auto && !busy) return void addStart(box, "Прочитать таблицу", "Скачаю её под твоим входом в Google и разложу строки по статусам. В таблице ничего не меняю.");
   if (!result) return void add(box, "p", "Читаю таблицу…", "muted");
   if (result.error) return void add(box, "p", result.error, "no");
   $("hint").textContent = timeOf(result.at);
   $("hint").title = "Когда прочитана таблица";
-  if (result.book) return drawCompare(box);
-  if (!result.sheets.length) return void add(box, "p", "В этой таблице нет листа с размещениями.", "muted");
+  const books = booksAt(table);
+  if (books.length) return drawBook(box, books);
+  // Почему нечего показать, говорит строка вверху панели: там же кнопка в настройки.
+  if (!result.sheets.length) return void add(box, "p", "В этой таблице не вижу размещений.", "muted");
   drawSheets(box, table, result.sheets.map((sheet) => ({ ...sheet, lists: byStatus(sheet.rows) })));
+}
+
+/* Таблицы нет в настройках: сама её не читаю. */
+function drawNew(box, table, busy) {
+  if (busy) return void add(box, "p", "Читаю таблицу…", "muted");
+  if (strange.has(table)) return drawStrange(box, table);
+  addCopy(box, "Добавить таблицу", "Её нет в настройках. Прочитаю и пойму, продавец это или «Линкбилдинг». В таблице ничего не меняю.", () => addTable(table));
 }
 
 function drawSheets(box, table, sheets) {
@@ -725,6 +763,8 @@ function drawList(box, table, sheet, list) {
 
 $("read").append(icon("refresh"));
 $("pin").append(icon("pin"));
+$("settings").append(icon("settings"));
+$("settings").onclick = () => openSettings(!settingsOpen);
 $("auto").firstElementChild.onchange = (event) => chrome.storage.local.set({ auto: event.target.checked });
 
 /* Включили — начинаем с открытой страницы; выключили — больше ничего нового не читаем. */
@@ -739,9 +779,12 @@ function setAuto(value) {
 // Панель у каждого окна своя: закрепили или собрали в одном — видно и в другом.
 chrome.storage.onChanged.addListener((changes) => {
   for (const [name, { newValue }] of Object.entries(changes)) {
-    if (name.startsWith("table:") && newValue) read.set(name.slice(6), newValue);
+    if (name.startsWith("table:")) read[newValue ? "set" : "delete"](name.slice(6), newValue);
     if (name.startsWith("article:") && newValue) articles.set(name.slice(8), newValue);
   }
+  if (changes.imported) chrome.storage.local.get(null).then(moveOver);
+  if (changes.seo) seo = changes.seo.newValue || seo;
+  if (changes.settings) takeSettings(changes.settings.newValue || { books: {}, vendors: [] });
   if (takeSaved(Object.fromEntries(Object.entries(changes).map(([name, { newValue }]) => [name, newValue])))) draw();
   if (changes.auto && Boolean(changes.auto.newValue) !== auto) setAuto(Boolean(changes.auto.newValue));
   if (!changes.pins || JSON.stringify(changes.pins.newValue) === JSON.stringify(pins)) return;
@@ -755,15 +798,17 @@ function run() {
   if (!kind) return checkPage(id);
   if (kind === "placed") return readPlaced(id, true);
   if (kind === "one") return readPlaced(id, true, key);
+  if (!table) return undefined;
+  if (!entryOf(table)) return addTable(table);
   // У «Линкбилдинга» две стороны: открыта система — обновляем и её.
-  if (read.get(table)?.book) return readBoth(table);
-  return table && readTable(table, $("title").textContent);
+  return booksAt(table).length ? readBoth(table) : readTable(table);
 }
 
 $("read").onclick = run;
 chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onRemoved.addListener((id) => {
   visits.delete(id);
+  for (const list of [shownIn, outdated]) list.delete(id);
   invoices.delete(id);
   refresh();
 });
@@ -772,8 +817,11 @@ chrome.tabs.onUpdated.addListener((id, change) => {
   if (change.status === "complete" && current?.id === id && current.kind === "one") current.stale = true;
   if (change.url || change.title || change.status === "complete") refresh();
 });
-chrome.storage.local.get(null).then((saved) => {
+chrome.storage.local.get(null).then(async (saved) => {
   pins = saved.pins || [];
+  settings = saved.settings || settings;
+  stored = stable(settings);
+  seo = saved.seo || seo;
   takeSaved(saved);
   auto = Boolean(saved.auto);
   $("auto").firstElementChild.checked = auto;
@@ -781,5 +829,7 @@ chrome.storage.local.get(null).then((saved) => {
     if (name.startsWith("table:")) read.set(name.slice(6), value);
     if (name.startsWith("article:")) articles.set(name.slice(8), value);
   }
+  await moveOver(saved);
+  ready = true;
   refresh();
 });

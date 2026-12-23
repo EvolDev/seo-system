@@ -102,7 +102,7 @@ async function askOrders(site) {
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: readPlacedInPage,
-      args: [[], PLACED_FIELDS, PLACED_LIMIT, baseOf(tab.url), "", "none", site],
+      args: [{ titles: [], names: [] }, PLACED_FIELDS, PLACED_LIMIT, baseOf(tab.url), "", "none", site],
     });
     if (result.error) return { error: result.error };
     return { base: result.base, rows: placedOf(result).rows.filter((row) => row.site === site) };

@@ -29,6 +29,7 @@ updated: 2026-10-05
 - [Как загрузить ссылающиеся домены из Ahrefs](upload-ahrefs-refdomains.md)
 - [Как выгрузить список в Excel](export-to-excel.md)
 - [Как проверить серость площадки](check-gray-share.md)
+- [Как настроить QoL плагин](set-up-qol-plugin.md)
 - [Как вести счета продавцов](invoices.md)
 - [Как смотреть статистику на главной](home-stats.md)
 - [Как выбрать рабочий продукт](working-product.md)

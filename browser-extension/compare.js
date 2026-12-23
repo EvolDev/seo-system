@@ -13,8 +13,6 @@ let period = "all";
 // Снятые галочки у «Нет в таблице» и открытый список.
 const skipped = new Set();
 let openGroup = null;
-// Шаблон выгрузки, по которому собираем строки: номер, "none" или пусто — самый похожий.
-let template = "";
 let copiedNote = "";
 // Последнее размещение, которое спросили отдельно: { id, status }, status пуст — система его не отдала.
 let single = null;
@@ -35,18 +33,15 @@ function takeSaved(saved) {
   if (saved.placed) placed = saved.placed;
   if (saved.accepted) accepted = saved.accepted;
   if (saved.period) period = saved.period;
-  if (saved.template) template = saved.template;
   for (const [key, order] of Object.entries(saved.orders || {})) orders.set(key, order);
-  return Boolean(saved.orders || saved.placed || saved.accepted || saved.period || saved.template);
+  return Boolean(saved.orders || saved.placed || saved.accepted || saved.period);
 }
 
 /* ---------- Сбор ---------- */
 
-const bookOf = () => {
-  const { book } = collected();
-  // Прочитанное старой версией панели — без шапки: колонок не знаем, читаем заново.
-  return book?.head ? book : null;
-};
+// «Линкбилдинг» продукта, выбранного в шапке системы.
+const bookOf = () => bookFor(workingProduct());
+const placedNow = () => (placed?.product === workingProduct() ? placed : null);
 
 /* id — открыта страница одного размещения: его и спрашиваем, если остальные уже собраны. */
 async function readPlaced(tabId, again, id) {
@@ -63,22 +58,32 @@ async function readPlaced(tabId, again, id) {
 }
 
 async function readTableAndSystem(tabId, again, id) {
-  const known = [...read].find(([, result]) => result.book);
-  // Таблицу уже знаем — читаем только её, иначе ищем среди открытых и закреплённых.
-  if (!known) await collect(true);
-  else if (again || !known[1].head || !fresh.has(known[0])) await readTable(known[0], known[1].title);
-  if (bookOf()) await askSystem(tabId, placed ? id : "");
-  if (bookOf() && id && single?.id !== id && !placedError) await askSystem(tabId, id);
+  if (!(await readBook(again))) return;
+  await askSystem(tabId, placedNow() ? id : "");
+  if (id && placedNow() && single?.id !== id && !placedError) await askSystem(tabId, id);
 }
 
-async function askSystem(tabId, id = "") {
+async function readBook(again) {
+  const entry = settings.books[workingProduct()];
+  if (entry && (again || !bookOf() || !fresh.has(entry.table))) await readTable(entry.table);
+  return Boolean(bookOf());
+}
+
+async function askSystem(tabId, id = "", twice = false) {
   try {
+    const { template } = settings.books[workingProduct()];
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId },
       func: readPlacedInPage,
-      args: [bookOf().head.titles, PLACED_FIELDS, PLACED_LIMIT, baseOf((await chrome.tabs.get(tabId)).url), id, template],
+      args: [{ ...bookOf().head, product: workingProduct() }, PLACED_FIELDS, PLACED_LIMIT, baseOf((await chrome.tabs.get(tabId)).url), id, template],
     });
     if (result.error) throw new Error(result.error);
+    if (result.other) {
+      // Продукт переключили в другой вкладке, а эта его ещё не показала.
+      await correctSeo(tabId, result.product);
+      if (!twice && (await readBook(false))) await askSystem(tabId, "", true);
+      return;
+    }
     const answer = placedOf(result);
     if (id) {
       const [item] = answer.rows;
@@ -112,8 +117,8 @@ async function chooseTemplate(value) {
     $("note").hidden = false;
     return;
   }
-  template = value;
-  await chrome.storage.local.set({ template });
+  settings.books[placed.product].template = value;
+  await saveSettings();
   placing = true;
   draw();
   await askSystem(tab.id);
@@ -140,16 +145,17 @@ function drawTemplate(parent) {
 /* ↻ на «Линкбилдинге»: таблица и, если открыта любая страница системы, размещения. */
 async function readBoth(table) {
   const tab = await systemTab();
-  if (tab) return readPlaced(tab.id, true);
+  if (tab) await learnSeo(tab);
+  if (tab && settings.books[workingProduct()]?.table === table) return readPlaced(tab.id, true);
   copiedNote = "";
-  return readTable(table, $("title").textContent);
+  return readTable(table);
 }
 
 /* ---------- Показ ---------- */
 
 function comparison(book) {
-  const key = `${placed.at}|${placed.revised}|${book.at}`;
-  if (compared.key !== key) compared = { key, result: comparePlaced(placed.rows, book.book) };
+  const key = `${placed.at}|${placed.revised}|${book.product}|${book.at}`;
+  if (compared.key !== key) compared = { key, result: comparePlaced(placed.rows, book.book, book.head.letters) };
   return compared.result;
 }
 
@@ -169,7 +175,7 @@ function drawPlaced(box) {
   const { kind, key } = current;
   if (kind === "one") return drawOne(box, key);
   if (notReady(box)) return;
-  if (!placed) return void addStart(box, "Сверить с «Линкбилдингом»", "Возьму все «Размещено» выбранного в шапке продукта, со всех страниц списка. Ни в системе, ни в таблице ничего не меняю.");
+  if (!placedNow()) return void addStart(box, "Сверить с «Линкбилдингом»", "Возьму все «Размещено» выбранного в шапке продукта, со всех страниц списка. Ни в системе, ни в таблице ничего не меняю.");
   drawCompare(box);
 }
 
@@ -179,8 +185,10 @@ function notReady(box) {
     return true;
   }
   if (placedError) add(box, "p", placedError, "no");
-  if (bookOf() || !(auto || placed || collected().book)) return false;
-  add(box, "p", "Открой во вкладке или закрепи «Линкбилдинг» и нажми ↻", "no");
+  const name = workingProduct();
+  // Не указан, нет листа или колонки — об этом строка вверху панели, там же кнопка в настройки.
+  if (settings.books[name] && !bookTrouble(name)) return false;
+  add(box, "p", `Сверить не с чем: нужен «Линкбилдинг»${name ? ` ${name}` : ""}.`, "muted");
   return true;
 }
 
@@ -199,7 +207,7 @@ function drawInTable(box, id) {
   if (notReady(box)) return;
   const book = bookOf();
   const item = placed?.rows.find((row) => row.id === id);
-  if (!book || !placed) return;
+  if (!book || !placedNow()) return void add(box, "p", "Нажми ↻: это размещение ещё не сверяла", "muted");
   $("hint").textContent = timeOf(Math.min(placed.revised || placed.at, book.at));
   $("hint").title = "Когда сверено";
   if (!item) {
@@ -208,7 +216,6 @@ function drawInTable(box, id) {
       ? `«Размещено» ещё не сохранено, в системе «${single.status}». Сохрани и нажми ↻`
       : "Это размещение другого продукта. Выбери его продукт в шапке системы и нажми ↻", "muted");
   }
-  if (!sameProduct(box, book)) return;
   const all = comparison(book);
   if (all.missing.some((entry) => entry.item === item)) {
     add(box, "p", "В таблице этой статьи нет", "verdict ask");
@@ -232,13 +239,6 @@ function addCopy(box, text, note, onclick) {
   return button;
 }
 
-function sameProduct(box, book) {
-  if (placed.product && plainText(book.title).includes(plainText(placed.product))) return true;
-  const found = placed.product ? `В системе выбран продукт ${placed.product}` : "У продукта, выбранного в системе, нет размещённых";
-  add(box, "p", `${found}, а таблица — ${shortBook(book.title)}. Переключи продукт в шапке системы и нажми ↻`, "no");
-  return false;
-}
-
 /* Скопировать и сразу встать на ячейку: дальше человеку остаётся вставить. */
 async function copyTo(lines, what, spot, plain) {
   await toClipboard(lines, plain);
@@ -254,13 +254,18 @@ function copyFixes(pair, book) {
   return copyTo([values], `${pair.item.site}, ${names.join(", ")}`, spotIn(book, pair.row.number, letter), true);
 }
 
-function drawCompare(box) {
-  const book = bookOf();
+/* Открыта сама таблица; names — продукты, чей «Линкбилдинг» в ней ведут. */
+function drawBook(box, names) {
   if (!placed) return void add(box, "p", "Открой в системе «Размещения» и нажми там «Сверить с «Линкбилдингом»».", "muted");
+  if (names.includes(placed.product)) return drawCompare(box);
+  add(box, "p", `Размещения собраны для ${placed.product || "другого продукта"}, а это таблица ${names.join(" и ")}. Выбери её продукт в шапке системы и нажми ↻`, "no");
+}
+
+function drawCompare(box) {
+  const book = bookFor(placed.product);
   if (!book) return void add(box, "p", "Нажми ↻: таблицу надо прочитать заново.", "no");
   $("hint").textContent = timeOf(Math.min(placed.at, book.at));
   $("hint").title = `Система — ${timeOf(placed.at)}, «Линкбилдинг» — ${timeOf(book.at)}`;
-  if (!sameProduct(box, book)) return;
   if (copiedNote) add(box, "p", copiedNote, "tip");
   if (placed.rows.length < placed.total) add(box, "p", `Система насчитала ${placed.total}, а отдала ${placed.rows.length}: сверка неполная, нажми ↻`, "no");
 

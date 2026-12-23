@@ -39,6 +39,7 @@ FILES = {
     "placed.js",
     "orders.js",
     "compare.js",
+    "settings.js",
     "icons/16.png",
     "icons/32.png",
     "icons/48.png",
@@ -113,7 +114,7 @@ class TestArchive:
         # Версию в атрибуте <html> читает страница «Плагины» (seo/plugins.js).
         relay = (plugins.QOL.folder / "relay.js").read_text("utf-8")
         assert "dataset.qolPlugin = chrome.runtime.getManifest().version" in relay
-        assert plugins.QOL.version == "1.0.1"
+        assert plugins.QOL.version == "1.1.0"
 
 
 class TestScreen:

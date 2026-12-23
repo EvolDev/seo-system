@@ -27,10 +27,11 @@ function placementOf(url) {
 }
 
 /* Выполняется на странице системы, снаружи ничего не видит. titles — заголовки таблицы
- * по порядку, id — только это размещение, с любым статусом, choice — номер личного
+ * по порядку, names — под какими именами эти колонки знает система, product — чью таблицу
+ * принесли: в шапке уже другой — ответ { product, other: true }, id — только это размещение, с любым статусом, choice — номер личного
  * шаблона выгрузки, "none" — без шаблона, пусто — самый похожий,
  * search — размещения этого домена с любым статусом. Ответ: { base, template, blank, sources, total, rows, lines } или { error }. */
-async function readPlacedInPage(titles, wanted, limit, saved, id, choice, search) {
+async function readPlacedInPage({ titles, names, product }, wanted, limit, saved, id, choice, search) {
   const list = /^.*\/placements\/placement\//.exec(location.pathname);
   const base = list ? location.origin + list[0] : saved;
   const same = (text) => text.replace(/\s+/g, " ").trim().toLowerCase().replace(". eur", ", eur");
@@ -48,7 +49,8 @@ async function readPlacedInPage(titles, wanted, limit, saved, id, choice, search
     const doc = new DOMParser().parseFromString(await page.text(), "text/html");
     const data = doc.querySelector("#export-bootstrap");
     if (!page.ok || !data) throw new Error("Система не отдала размещения. Обнови её страницу и проверь, что вход не закончился");
-    return { address, ...JSON.parse(data.textContent), token: doc.querySelector("#csrf-form input").value };
+    const chosen = doc.querySelector('select[name="working_product"] option[selected]')?.textContent.trim() || "";
+    return { address, product: chosen, ...JSON.parse(data.textContent), token: doc.querySelector("#csrf-form input").value };
   }
 
   function columnsOf({ fields, profiles, initial }) {
@@ -70,9 +72,10 @@ async function readPlacedInPage(titles, wanted, limit, saved, id, choice, search
       // Первая колонка — домены, заголовка у неё нет.
       if (!title.trim()) return { source: index ? "blank" : "target", constant: "" };
       // Месяц — всегда от самой статьи: постоянное значение в шаблоне остаётся от прошлого месяца.
-      const found = byTitle.get(same(title));
+      // Как в таблице, а нет — как эту колонку зовёт система: «Source» — это «Источник».
+      const found = byTitle.get(same(title)) || byTitle.get(same(names[index]));
       if (found?.source === "constant" && found.constant) constants.push([title, found.constant]);
-      if (same(title) === "месяц") return { source: "month", constant: "" };
+      if (same(names[index]) === "месяц") return { source: "month", constant: "" };
       if (!found) lost.push(title);
       // Суммы в таблице — в евро, а «Итог цена» системы — в валюте размещения.
       return { source: "blank", constant: "", ...found, ...(found?.source === "paid" && { source: "paid_eur" }) };
@@ -112,11 +115,13 @@ async function readPlacedInPage(titles, wanted, limit, saved, id, choice, search
 
   try {
     const all = await open(START, END);
+    if (product && all.product && all.product !== product) return { product: all.product, other: true };
     const layout = columnsOf(all);
     const rows = id || search ? await load(all, layout) : await gather(all, layout, START, END);
     const checks = layout.checks.length;
     return {
       base,
+      product: all.product,
       template: String(layout.own?.id || "none"),
       templates: all.profiles.map((profile) => ({ id: String(profile.id), name: profile.name })),
       constants: layout.constants,
@@ -155,7 +160,7 @@ const monthInput = (iso) => (iso.slice(0, 4) === String(new Date().getFullYear()
 
 /* Ответ системы → то, что храним. */
 function placedOf(answer) {
-  const { base, template, templates, constants, blank, total } = answer;
+  const { base, product, template, templates, constants, blank, total } = answer;
   const rows = answer.rows.map((row, index) => ({
     id: row.record_id,
     status: row.status,
@@ -172,16 +177,17 @@ function placedOf(answer) {
     line: answer.lines[index].map((value, column) =>
       answer.sources[column] === "month" && row.published ? monthInput(monthCell(row.published)) : value),
   }));
-  return { base, template, templates, constants, blank, total, product: answer.rows[0]?.product || "", rows };
+  return { base, template, templates, constants, blank, total, product: product || answer.rows[0]?.product || "", rows };
 }
 
-const plainText = (text) => clean(text).toLowerCase().normalize("NFC");
-
 /* Что не так в найденной строке таблицы: [{ field, column, text, was, now, paste }].
- * column — колонка таблицы, где править; пусто — править в системе. */
-function differences(item, row) {
+ * column — колонка таблицы, где править; пусто — править в системе. Колонки, которой в
+ * таблице нет (letters — где какая), не сравниваем. */
+function differences(item, row, letters) {
   const list = [];
-  const say = (field, column, was, now, more) => void list.push({ field, column, was: was || "", now: now || "", ...more });
+  const say = (field, column, was, now, more) => {
+    if (!column || letters[column]) list.push({ field, column, was: was || "", now: now || "", ...more });
+  };
   if (row.status !== DONE) say("Статус", "Статус", row.status, DONE);
   if (item.live && keyOf(row.live) !== keyOf(item.live)) say("Адрес статьи", "URL статьи", row.live, item.live);
   if (item.published && row.date !== item.published) say("Дата размещения", "Дата размещения", row.date, item.published);
@@ -215,7 +221,7 @@ const groupBy = (list, keyFor) => {
 const countedByDynamics = (row) => Boolean(row.live) && /^\d{4}-/.test(row.month);
 
 /* Каждому размещению — своя строка таблицы: { missing, differ, good, twice, extra }. */
-function comparePlaced(items, book) {
+function comparePlaced(items, book, letters) {
   const byKey = groupBy(book, (row) => keyOf(row.live));
   const bySite = groupBy(book, (row) => row.site);
   const taken = new Set();
@@ -239,7 +245,7 @@ function comparePlaced(items, book) {
   }
   const rest = book.filter(free);
   const twin = (row) => (byKey.get(keyOf(row.live)) || []).some((other) => taken.has(other));
-  const matched = [...pairs].map(([item, row]) => ({ item, row, problems: differences(item, row) }));
+  const matched = [...pairs].map(([item, row]) => ({ item, row, problems: differences(item, row, letters) }));
   return {
     missing: items.filter((item) => !pairs.has(item)).map((item) => ({ item })),
     differ: matched.filter((pair) => pair.problems.length),
@@ -252,7 +258,7 @@ function comparePlaced(items, book) {
 /* Исправления одной строкой: от первой неверной колонки до последней. Верные ячейки между
  * ними — те же, что уже стоят в таблице. Ответ: { names, letter, values } или null. */
 function fixesOf({ row, problems }, head) {
-  const fixes = new Map(problems.filter((one) => one.column).map((one) => [head.titles.indexOf(one.column), one]));
+  const fixes = new Map(problems.filter((one) => one.column).map((one) => [head.names.indexOf(one.column), one]));
   fixes.delete(-1);
   if (!fixes.size) return null;
   const [first, last] = [Math.min(...fixes.keys()), Math.max(...fixes.keys())];

@@ -4,12 +4,27 @@
 // Без этих колонок лист — не размещения; остальные могут отсутствовать.
 const REQUIRED = ["Site URL", "Status", "Anchor text"];
 const COLUMNS = [...REQUIRED, "Target link", "Article draft link", "Live link", "Link Type"];
-const LINKBUILDING = ["URL статьи", "Источник", "Статус", "Анкор1", "Ссылка1", "Анкор2", "Ссылка2", "Итог цена"];
+const LINKBUILDING = ["URL статьи", "Источник", "Статус", "Дата размещения", "Месяц", "Анкор1", "Ссылка1", "Анкор2", "Ссылка2", "Итог цена"];
+// Без этих сверять нечего. Любой другой может не быть — её просто не сравниваем.
+const VITAL = ["URL статьи", "Статус", "Анкор1", "Ссылка1"];
+// Те же колонки под другими названиями: слева — как у коллег, справа — как их знает система.
+const ALIASES = {
+  source: "Источник",
+  "комментарий": "Комментарий по размещению",
+  traffic: "Organic / Traffic",
+  "top geo traf": "Top Geo Traff",
+  "us traf": "US Traff",
+  "цена размещ": "Цена размещения статья, EUR",
+  "цена анонса": "Цена анонса статья, EUR",
+  "цена написания": "Цена написания статья, EUR",
+  "collaborator url": "URL Коллаборатора",
+};
 const PRICE = /^(price|copywriting|announcement)\b/i;
 // Известные колонки, которые проба не читает: в «незнакомые» не попадают.
 const KNOWN = /^(dr|organic ?\/ ?traffic|region( traff)?|post type)$/i;
 
 const clean = (text) => String(text || "").replace(/\s+/g, " ").trim();
+const plainText = (text) => clean(text).toLowerCase().normalize("NFC");
 const isUrl = (text) => /^https?:\/\/\S+$/.test(text);
 const siteOf = (text) => clean(text).toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
 
@@ -38,22 +53,41 @@ function toNumber(text) {
 const cellNumber = (text) => (/^\d+(\.\d+)?$/.test(clean(text)) ? Number(clean(text)) : toNumber(text));
 const currencyOf = (text) => (/eur|€/i.test(text) ? "EUR" : /usd|\$/i.test(text) ? "USD" : "");
 
-function headerOf(sheet, names) {
+/* Заголовки листа → имена, под которыми эти колонки знаем. map — что указал человек. */
+function namesOf(titles, map = {}) {
+  const known = titles.map(plainText);
+  const chosen = new Map(Object.entries(map).filter(([, title]) => title).map(([name, title]) => [plainText(title), name]));
+  return titles.map((title, index) => {
+    const alias = ALIASES[known[index]];
+    return chosen.get(known[index]) || (alias && !known.includes(plainText(alias)) ? alias : title);
+  });
+}
+
+/* Каких колонок из wanted на листе нет: ни сами не узнали, ни человек не показал. */
+function lackingIn(titles, wanted, map = {}) {
+  const names = namesOf(titles, map).map(plainText);
+  return wanted.filter((name) => map[name] !== "" && !names.includes(plainText(name)));
+}
+
+const titlesOf = (sheet) => Object.values(sheet.rows[0]?.cells || {}).map((cell) => clean(cell.text)).filter(Boolean);
+
+function headerOf(sheet, wanted, map) {
+  const cells = Object.entries(sheet.rows[0]?.cells || {}).map(([letter, cell]) => ({ letter, title: clean(cell.text) })).filter((cell) => cell.title);
+  const names = namesOf(cells.map((cell) => cell.title), map);
   const columns = {};
   const other = [];
-  for (const [letter, cell] of Object.entries(sheet.rows[0]?.cells || {})) {
-    const title = clean(cell.text);
-    const name = names.find((column) => column.toLowerCase() === title.toLowerCase());
+  cells.forEach(({ letter, title }, index) => {
+    const name = wanted.find((column) => plainText(column) === plainText(names[index]));
     if (name && !columns[name]) columns[name] = letter;
-    else if (title) other.push({ letter, title });
-  }
-  return { columns, other };
+    else other.push({ letter, title });
+  });
+  return { cells: cells.map((cell, index) => ({ ...cell, name: names[index] })), columns, other };
 }
 
 const reader = (columns) => (row, name) => row.cells[columns[name]] || { text: "", link: "" };
 
-function placements(sheet) {
-  const { columns, other } = headerOf(sheet, COLUMNS);
+function placements(sheet, map) {
+  const { columns, other } = headerOf(sheet, COLUMNS, map);
   if (REQUIRED.some((name) => !columns[name])) return null;
   const cell = reader(columns);
   const url = (text) => (isUrl(text) ? text : "");
@@ -95,22 +129,26 @@ function cellText(text = "", title = "") {
   return /^\d+\.\d{3,}$/.test(text) ? String(Math.round(Number(text) * 100) / 100) : text;
 }
 
-/* { rows, head: { sheet, titles, letters, next } }: titles — заголовки по порядку колонок,
- * letters — где какая колонка, next — первая пустая строка внизу. */
-function linkbuilding(sheet) {
-  const { columns, other } = headerOf(sheet, LINKBUILDING);
-  if (LINKBUILDING.some((name) => !columns[name])) return null;
-  const letters = { ...Object.fromEntries(other.map((column) => [column.title, column.letter])), ...columns };
-  const titles = [];
-  for (const [title, letter] of Object.entries(letters)) titles[indexOf(letter)] = title;
-  const cell = reader(letters);
+/* { rows, head: { sheet, titles, names, letters, next } }: titles — заголовки по порядку
+ * колонок, names — под какими именами их знает система, letters — где какая колонка,
+ * next — первая пустая строка внизу. */
+function linkbuilding(sheet, map) {
+  const { cells, columns } = headerOf(sheet, LINKBUILDING, map);
+  if (lackingIn(cells.map((cell) => cell.title), LINKBUILDING, map).length) return null;
+  const letters = { ...Object.fromEntries(cells.map((column) => [column.title, column.letter])), ...columns };
+  const [titles, names] = [[], []];
+  for (const { letter, title, name } of cells) {
+    titles[indexOf(letter)] = title;
+    names[indexOf(letter)] = name;
+  }
+  const cell = reader(columns);
   const text = (row, name) => clean(cell(row, name).text);
   const rows = sheet.rows
     .slice(1)
     .map((row) => ({
       number: row.number,
       site: siteOf(row.cells.A?.text),
-      cells: Array.from(titles, (title, index) => cellText(row.cells[letterOf(index)]?.text, title)),
+      cells: Array.from(names, (name, index) => cellText(row.cells[letterOf(index)]?.text, name)),
       live: text(row, "URL статьи"),
       source: text(row, "Источник"),
       status: text(row, "Статус"),
@@ -123,5 +161,21 @@ function linkbuilding(sheet) {
     }))
     .filter((row) => row.site);
   const next = Math.max(1, ...rows.map((row) => row.number)) + 1;
-  return { rows, head: { sheet: sheet.name, titles: Array.from(titles, (title) => title || ""), letters, next } };
+  const filled = (list) => Array.from(list, (text) => text || "");
+  return { rows, head: { sheet: sheet.name, titles: filled(titles), names: filled(names), letters, next } };
+}
+
+/* Лист для настроек: похож ли на «Линкбилдинг», чьи на нём ссылки и сколько размещено. */
+function overviewOf(sheet) {
+  const rows = linkbuilding(sheet)?.rows;
+  const counts = new Map();
+  for (const { links } of rows || []) for (const { url } of links) counts.set(productOf(url), (counts.get(productOf(url)) || 0) + 1);
+  counts.delete("");
+  return {
+    name: sheet.name,
+    titles: titlesOf(sheet),
+    fits: Boolean(rows),
+    product: [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] || "",
+    done: (rows || []).filter((row) => row.status === DONE).length,
+  };
 }

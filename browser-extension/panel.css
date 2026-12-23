@@ -107,3 +107,19 @@ button.why:hover { text-decoration: underline; }
 .links svg { width: 15px; height: 15px; }
 .links:hover span { text-decoration: underline; }
 .links:disabled { opacity: .5; cursor: default; }
+
+#settings.on svg { fill: none; }
+#needs { border-bottom: 1px solid var(--line); padding: 4px 0; }
+#needs p { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 4px 12px; color: var(--ask); }
+#needs button, .choose button { color: var(--link); white-space: nowrap; }
+#needs button:hover, .choose button:hover { text-decoration: underline; }
+.choose { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 12px 8px 33px; font-size: 12px; }
+p + .choose { margin-top: -2px; }
+.source { margin: 6px 12px 10px; }
+.source:empty { display: none; }
+.source p { margin: 4px 0; font-size: 12px; }
+.source-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.source-head span { margin-left: auto; font-size: 12px; }
+.source > select { display: block; width: 100%; margin-top: 4px; }
+.source select { min-width: 0; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
+.column { display: grid; grid-template-columns: 2fr 3fr; align-items: center; gap: 8px; margin-top: 4px; color: var(--ask); }
